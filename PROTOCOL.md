@@ -187,3 +187,19 @@ RX 01 80 03 02 2E 01 ...                     # 设备回显 DP46=1
   本 APP 采用 3 次、间隔 800 ms 的重试，实测可恢复。
 - 写入特征只支持 Write Without Response；Android 偶发 `writeCharacteristic` 返回 false
   或写回调超时，需要串行队列 + 重试（本 APP 已实现）。
+
+## 10. UI 控件索引核对（复刻依据）
+
+以下结论直接来自 `page-frame.html` 的 `_mz` 属性表与 `components/basic/basic.js` 的
+`imgList` / 事件处理函数，用于确认 APP 的按钮没有错位：
+
+- 12 项功能宫格：WXML 为 `id="{{index}}"`（0 基），`gongItemClick` 发送
+  `DP28 = parseInt(id) + 1`；`imgList` 顺序为
+  翻盖、冲水、翻圈、泡泡卫、烘干、自洁、臀洗、童洗、妇洗、节能、夜间、照明（1–12）。
+- 中部四个开关：`id` 为 `1..4`，`cenItemClick` 发送
+  `DP = [46,47,48,49][id-1]`；顺序为自动冲水、入座润壁、智能翻盖、脚部感应。
+- 四个按摩模式：`id` 为 `1..4`，`modeClick` 发送
+  `DP = [31,32,33,34][id-1]`；顺序为移动清洗、坐浴模式、冷热按摩、强弱按摩。
+- 清洗水压 / 清洗位置滑块：`min=1, max=4, step=1`，`bindchange` 直接把
+  `detail.value` 下发到 DP29 / DP30。
+- 「停止」发送 `DP28 = 0`。
