@@ -13,6 +13,7 @@ import android.content.res.ColorStateList;
 import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.RippleDrawable;
 import android.graphics.drawable.StateListDrawable;
 import android.net.Uri;
 import android.os.Build;
@@ -126,7 +127,6 @@ public class MainActivity extends Activity implements BleController.Listener {
     private final Map<Integer, SeekBar> sliders = new HashMap<>();
     private final Map<Integer, TextView> sliderBadges = new HashMap<>();
     private final Map<Integer, List<TextView>> sliderMarks = new HashMap<>();
-    private final FuncTile[] funcTiles = new FuncTile[FUNC_NAMES.length];
     private Switch autoSwitch;
     private TextView settingsName;
 
@@ -224,6 +224,16 @@ public class MainActivity extends Activity implements BleController.Listener {
         GradientDrawable g = bg(color, radius);
         g.setStroke(dp(width), strokeColor);
         return g;
+    }
+
+    /** Momentary press feedback: a ripple inside the rounded card, no persistent selection. */
+    private RippleDrawable pressable(int color, float radius) {
+        return pressable(color, radius, 0x260E8C8C);
+    }
+
+    private RippleDrawable pressable(int color, float radius, int rippleColor) {
+        return new RippleDrawable(ColorStateList.valueOf(rippleColor),
+                bg(color, radius), bg(SURFACE, radius));
     }
 
     private LinearLayout.LayoutParams lp(int w, int h) {
@@ -673,11 +683,14 @@ public class MainActivity extends Activity implements BleController.Listener {
                 LinearLayout tile = column();
                 tile.setGravity(Gravity.CENTER);
                 tile.setPadding(dp(4), dp(10), dp(4), dp(9));
-                tile.setBackground(bg(NEUTRAL, 16));
+                tile.setBackground(pressable(NEUTRAL, 16));
                 tile.setClickable(true);
                 tile.setFocusable(true);
                 final int mode = index + 1;
-                tile.setOnClickListener(v -> send(28, mode));
+                final String funcName = FUNC_NAMES[index];
+                tile.setOnClickListener(v -> {
+                    if (send(28, mode)) toast("已发送 · " + funcName);
+                });
 
                 FrameLayout iconBox = new FrameLayout(this);
                 iconBox.setBackground(bg(SURFACE, 20));
@@ -693,16 +706,38 @@ public class MainActivity extends Activity implements BleController.Listener {
                 line.addView(tile, margins(0, ViewGroup.LayoutParams.WRAP_CONTENT, 4, 4, 4, 4));
                 ((LinearLayout.LayoutParams) tile.getLayoutParams()).weight = 1f;
 
-                funcTiles[index] = new FuncTile(tile, iconBox, icon, label);
                 controlViews.add(tile);
             }
         }
 
-        TextView stop = pill("停止当前功能", false, true, 12.5f);
-        stop.setBackground(bg(DANGER_SOFT, 13));
-        stop.setTextColor(DANGER);
-        stop.setOnClickListener(v -> send(28, 0));
-        c.addView(stop, margins(ViewGroup.LayoutParams.MATCH_PARENT, dp(42), 0, 8, 0, 0));
+        LinearLayout stop = row();
+        stop.setPadding(dp(14), dp(11), dp(14), dp(11));
+        stop.setBackground(pressable(DANGER_SOFT, 13, 0x26D9534F));
+        stop.setClickable(true);
+        stop.setFocusable(true);
+
+        FrameLayout stopIconBox = new FrameLayout(this);
+        stopIconBox.setBackground(bg(0x14D9534F, 20));
+        IconView stopIcon = new IconView(this);
+        stopIcon.setIcon(IconView.STOP);
+        stopIcon.setTint(DANGER);
+        stopIconBox.addView(stopIcon, new FrameLayout.LayoutParams(dp(20), dp(20), Gravity.CENTER));
+        stop.addView(stopIconBox, lp(dp(38), dp(38)));
+
+        LinearLayout stopTexts = column();
+        stopTexts.setPadding(dp(12), 0, 0, 0);
+        TextView stopTitle = text("停止当前动作", 12.5f, DANGER, true);
+        TextView stopHint = text("结束清洗、烘干等动作，不会关机", 9.5f, MUTED, false);
+        stopHint.setPadding(0, dp(3), 0, 0);
+        stopTexts.addView(stopTitle);
+        stopTexts.addView(stopHint);
+        stop.addView(stopTexts, lp(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        stop.setOnClickListener(v -> {
+            if (send(28, 0)) toast("已发送停止指令");
+        });
+        c.addView(stop, margins(ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 0, 8, 0, 0));
         controlViews.add(stop);
     }
 
@@ -1299,10 +1334,10 @@ public class MainActivity extends Activity implements BleController.Listener {
 
     // ---------------------------------------------------------------- commands / state
 
-    private void send(int dpId, int value) {
+    private boolean send(int dpId, int value) {
         if (!connected) {
             toast("请先连接设备");
-            return;
+            return false;
         }
         dp.put(dpId, (long) value);
         dpText.remove(dpId);
@@ -1323,6 +1358,7 @@ public class MainActivity extends Activity implements BleController.Listener {
         }
         updateStatusBox();
         updateHero();
+        return true;
     }
 
     private void toggleDp(int dpId) {
@@ -1346,7 +1382,8 @@ public class MainActivity extends Activity implements BleController.Listener {
                 refreshOption(id);
                 break;
             case 28:
-                refreshFunctions();
+                // Function tiles are momentary buttons: the hero card shows the
+                // running function, so nothing is kept selected in the grid.
                 break;
             case 29: case 30:
                 refreshSlider(id);
@@ -1386,27 +1423,11 @@ public class MainActivity extends Activity implements BleController.Listener {
         updatingUi = false;
     }
 
-    private void refreshFunctions() {
-        Long cur = dp.get(28);
-        for (int i = 0; i < funcTiles.length; i++) {
-            FuncTile t = funcTiles[i];
-            if (t == null) continue;
-            boolean sel = cur != null && cur == i + 1;
-            t.root.setBackground(sel ? bgStroke(ACCENT_SOFT, 16, 0x330E8C8C, 1) : bg(NEUTRAL, 16));
-            t.iconBox.setBackground(bg(SURFACE, 20));
-            t.icon.setTint(sel ? ACCENT : INK_SOFT);
-            t.label.setTextColor(sel ? ACCENT : INK);
-            t.label.setTypeface(Typeface.create(
-                    sel ? "sans-serif-medium" : "sans-serif", Typeface.NORMAL));
-        }
-    }
-
     private void refreshAllControls() {
         for (int id : optionButtons.keySet()) refreshOption(id);
         for (int id : switches.keySet()) refreshSwitch(id);
         for (int id : toggleTiles.keySet()) refreshToggle(id);
         for (int id : sliders.keySet()) refreshSlider(id);
-        refreshFunctions();
         updateHero();
     }
 
@@ -1879,20 +1900,6 @@ public class MainActivity extends Activity implements BleController.Listener {
     }
 
     // ---------------------------------------------------------------- small holder types
-
-    private static class FuncTile {
-        final View root;
-        final FrameLayout iconBox;
-        final IconView icon;
-        final TextView label;
-
-        FuncTile(View root, FrameLayout iconBox, IconView icon, TextView label) {
-            this.root = root;
-            this.iconBox = iconBox;
-            this.icon = icon;
-            this.label = label;
-        }
-    }
 
     private static class ToggleTile {
         final LinearLayout root;

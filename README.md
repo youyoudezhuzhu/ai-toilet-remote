@@ -1,10 +1,12 @@
+<p align="center"><img src="icon-512.png" width="88" alt="应用图标"></p>
+
 # AI马桶智联 · 第三方 Android 客户端
 
 从微信小程序「AI马桶智联」逆向出 BLE 通讯协议，并实现了一个功能对等的原生 Android APP。
-不依赖微信，打开即用。v1.2 起改为「控制 / 设置 / 日志」三页布局，并支持从 GitHub Release 检查更新。
+不依赖微信，打开即用。v1.2 起改为「控制 / 设置 / 日志」三页布局并支持应用内更新；v1.3 加入应用图标，12 项功能改为点按即执行。
 
-- **APK**：`AI马桶智联-v1.2.apk`（另见 `app/build/app-debug.apk`）
-- **最新版本**：v1.2（versionCode 3）
+- **APK**：`AI马桶智联-v1.3.apk`（另见 `app/build/app-debug.apk`）
+- **最新版本**：v1.3（versionCode 4）
 - **Releases**：https://github.com/youyoudezhuzhu/ai-toilet-remote/releases
 - **协议文档**：[PROTOCOL.md](PROTOCOL.md)
 - **实测设备**：一加 7 Pro（GM1911，Android 17 / crDroid，KernelSU root）+ TT 智能马桶
@@ -18,8 +20,8 @@
 | 连接 / 断开 / 上次设备自动连接 | ✅ 含 133 错误自动重试 |
 | 设备重命名（本地保存） | ✅ 长按设备行或已连接名称 |
 | 设备状态实时显示 | ✅ 握手后查询 + 每 10 s 刷新，DP1–49 全量展示 |
-| 12 项功能：翻盖/冲水/翻圈/泡泡卫/烘干/自洁/臀洗/童洗/妇洗/节能/夜间/照明 | ✅ DP28=1..12 |
-| 停止 | ✅ DP28=0 |
+| 12 项功能：翻盖/冲水/翻圈/泡泡卫/烘干/自洁/臀洗/童洗/妇洗/节能/夜间/照明 | ✅ DP28=1..12；点按执行，不保持选中 |
+| 停止当前动作 | ✅ DP28=0；结束清洗、烘干等动作，不是关机 |
 | 水温（关/35/37/40） | ✅ DP24 |
 | 座温（关/35/37/39） | ✅ DP25 |
 | 风温（1–4 档） | ✅ DP26 |
@@ -108,6 +110,7 @@ toilet/
 ├─ app/
 │  ├─ AndroidManifest.xml
 │  ├─ build.sh                     # 一键构建脚本（固定签名）
+│  ├─ res/                         # 自适应应用图标（矢量前景/背景）
 │  └─ src/com/selfop/tmc/
 │     ├─ Protocol.java             # 分帧/CRC/DP 编解码
 │     ├─ BleController.java        # 扫描/GATT/队列/重试/握手
@@ -118,7 +121,8 @@ toilet/
 │     └─ UpdateProvider.java       # 把 APK 交给系统安装器
 ├─ PROTOCOL.md                     # 协议与 DP 表
 ├─ update.json                     # 在线更新清单
-├─ AI马桶智联-v1.2.apk              # 构建产物
+├─ AI马桶智联-v1.3.apk              # 构建产物
+├─ icon-512.png                    # 应用图标预览
 ├─ tools/
 │  ├─ wxunpack.py                  # wxapkg 解包
 │  ├─ parse_btsnoop.py             # HCI 抓包解析
