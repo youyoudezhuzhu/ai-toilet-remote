@@ -1,0 +1,18 @@
+# Build output
+/app/build/
+
+# Local signing material
+/app/debug.keystore
+
+# Reverse-engineering artifacts (third-party code / device-specific captures)
+/unpacked/
+/wxapkg/
+/unpacked
+/btsnooz_hci.log
+/hci_timeline.txt
+/adv.txt
+/ui*.xml
+/ui*.txt
+*.pyc
+
+/slider_ctx.txt
