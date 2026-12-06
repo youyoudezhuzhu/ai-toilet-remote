@@ -1,33 +1,48 @@
 package com.selfop.tmc;
 
 import android.Manifest;
-import android.annotation.SuppressLint;
 import android.app.Activity;
 import android.app.AlertDialog;
-import android.bluetooth.BluetoothDevice;
+import android.content.ClipData;
+import android.content.ClipboardManager;
+import android.content.Intent;
 import android.content.SharedPreferences;
+import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
+import android.content.res.ColorStateList;
 import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.StateListDrawable;
+import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.provider.Settings;
 import android.text.InputType;
+import android.text.SpannableStringBuilder;
+import android.text.Spanned;
+import android.text.style.ForegroundColorSpan;
+import android.text.style.RelativeSizeSpan;
 import android.util.Log;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
-import android.widget.Button;
 import android.widget.EditText;
+import android.widget.FrameLayout;
 import android.widget.LinearLayout;
+import android.widget.ProgressBar;
 import android.widget.ScrollView;
+import android.widget.SeekBar;
 import android.widget.Switch;
 import android.widget.TextView;
 import android.widget.Toast;
 
+import java.io.File;
+import java.text.SimpleDateFormat;
 import java.util.ArrayList;
+import java.util.Date;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -37,16 +52,27 @@ import java.util.Map;
 public class MainActivity extends Activity implements BleController.Listener {
 
     private static final int REQ_PERM = 10;
+    private static final long UPDATE_INTERVAL_MS = 6L * 60 * 60 * 1000;
 
-    private static final int BG = 0xFF0B0F14;
-    private static final int CARD = 0xFF161D25;
-    private static final int CARD2 = 0xFF1E2731;
-    private static final int ACCENT = 0xFF2F80ED;
-    private static final int ACCENT2 = 0xFF1B5FBF;
-    private static final int TEXT = 0xFFE6EDF3;
-    private static final int MUTED = 0xFF8B98A5;
-    private static final int RED = 0xFFE5484D;
-    private static final int GREEN = 0xFF2EA043;
+    // ---------------------------------------------------------------- palette
+    private static final int BG = 0xFFF4F7F8;
+    private static final int SURFACE = 0xFFFFFFFF;
+    private static final int INK = 0xFF14272E;
+    private static final int INK_SOFT = 0xFF40565F;
+    private static final int MUTED = 0xFF74858D;
+    private static final int LINE = 0xFFE6EDEF;
+    private static final int NEUTRAL = 0xFFF7FAFB;
+    private static final int ACCENT = 0xFF0E8C8C;
+    private static final int ACCENT_DARK = 0xFF0A6E70;
+    private static final int ACCENT_SOFT = 0xFFE4F3F2;
+    private static final int ACCENT_SOFT2 = 0xFFCDE9E6;
+    private static final int DANGER = 0xFFD9534F;
+    private static final int DANGER_SOFT = 0xFFFBE9E8;
+    private static final int GREEN = 0xFF2F9E6E;
+    private static final int GREEN_SOFT = 0xFFE5F4EC;
+    private static final int WARM = 0xFFC98528;
+    private static final int WARM_SOFT = 0xFFFBF1E1;
+    private static final int WHITE = 0xFFFFFFFF;
 
     private static final String[] DP_NAMES = {
             "", "电源", "模式", "水量", "水路", "水温设置", "水档", "水温", "水温读取", "音量", "故障码",
@@ -60,38 +86,94 @@ public class MainActivity extends Activity implements BleController.Listener {
             "翻盖", "冲水", "翻圈", "泡泡卫", "烘干", "自洁", "臀洗", "童洗", "妇洗", "节能", "夜间", "照明"
     };
 
+    private static final int[] FUNC_ICONS = {
+            IconView.LID, IconView.FLUSH, IconView.RING, IconView.BUBBLE, IconView.DRY, IconView.CLEAN,
+            IconView.BIDET, IconView.CHILD, IconView.LADY, IconView.LEAF, IconView.MOON, IconView.LIGHT
+    };
+
     private BleController ble;
     private SharedPreferences prefs;
     private final Handler ui = new Handler(Looper.getMainLooper());
+    private final SimpleDateFormat clock = new SimpleDateFormat("HH:mm", Locale.CHINA);
+    private final SimpleDateFormat clockSec = new SimpleDateFormat("HH:mm:ss", Locale.US);
 
-    private TextView statusText, connText, statusBox, logText;
-    private LinearLayout deviceBox, controlsBox;
+    // pages
+    private FrameLayout pageHost;
+    private ScrollView controlScroll, settingsScroll, logScroll;
+    private LinearLayout controlContent, settingsContent, logContent;
+    private final TextView[] tabs = new TextView[3];
+    private int currentTab;
+
+    // header
+    private TextView headerSub, statusPillText;
+    private View statusDot;
+    private LinearLayout statusPill;
+
+    // connection card
+    private LinearLayout connectedBox, scanBox, deviceBox, showAllRow, scanHintRow;
+    private TextView connName, connSub, syncChip, scanBtn, scanHint;
     private Switch showAllSwitch;
-    private Button scanBtn;
 
+    // hero
+    private TextView heroMode, heroChip, heroWater, heroSeat, heroWind, heroPressure, lastSyncText;
+
+    // controls
+    private final List<View> controlViews = new ArrayList<>();
+    private final Map<Integer, List<TextView>> optionButtons = new HashMap<>();
+    private final Map<Integer, int[]> optionValues = new HashMap<>();
+    private final Map<Integer, Switch> switches = new HashMap<>();
+    private final Map<Integer, ToggleTile> toggleTiles = new HashMap<>();
+    private final Map<Integer, SeekBar> sliders = new HashMap<>();
+    private final Map<Integer, TextView> sliderBadges = new HashMap<>();
+    private final Map<Integer, List<TextView>> sliderMarks = new HashMap<>();
+    private final FuncTile[] funcTiles = new FuncTile[FUNC_NAMES.length];
+    private Switch autoSwitch;
+    private TextView settingsName;
+
+    // diagnostics
+    private TextView diagnosticsText, diagValue;
+    private boolean diagOpen;
+
+    // updates
+    private LinearLayout updateBanner;
+    private TextView updateBannerText, updateValue;
+    private UpdateChecker.Info latestUpdate;
+    private File pendingInstall;
+    private boolean updateCheckRunning;
+    private int localVersionCode;
+    private String localVersionName = "";
+
+    // log
+    private TextView logText, logCount, logHint;
+    private final StringBuilder log = new StringBuilder();
+    private int logLines;
+
+    // devices
     private final Map<String, BleController.DeviceItem> devices = new LinkedHashMap<>();
     private final Map<String, TextView> rowNameViews = new HashMap<>();
     private final Map<String, TextView> rowSubViews = new HashMap<>();
-    private final List<View> controlViews = new ArrayList<>();
-    private final Map<Integer, List<Button>> optionButtons = new HashMap<>();
-    private final Map<Integer, int[]> optionValues = new HashMap<>();
-    private final Map<Integer, Button> toggleButtons = new HashMap<>();
-    private final Map<Integer, Switch> switches = new HashMap<>();
-    private final Button[] funcButtons = new Button[FUNC_NAMES.length];
+    private final Map<String, SignalView> rowSignalViews = new HashMap<>();
 
+    // state
     private final Map<Integer, Long> dp = new HashMap<>();
     private final Map<Integer, String> dpText = new HashMap<>();
-    private final StringBuilder log = new StringBuilder();
     private boolean connected, scanning, updatingUi;
     private String connectedName = "", connectedAddr = "";
     private String autoConnectAddr;
     private Runnable poller;
+    private long lastSyncAt;
+
+    // ---------------------------------------------------------------- lifecycle
 
     @Override protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         prefs = getSharedPreferences("tmc", MODE_PRIVATE);
+        localVersionCode = UpdateChecker.localVersionCode(this);
+        localVersionName = UpdateChecker.localVersionName(this);
         getWindow().setStatusBarColor(BG);
         getWindow().setNavigationBarColor(BG);
+        getWindow().getDecorView().setSystemUiVisibility(
+                View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);
         ble = new BleController(this, this);
         buildUi();
         if (Build.VERSION.SDK_INT >= 31) {
@@ -110,16 +192,24 @@ public class MainActivity extends Activity implements BleController.Listener {
         super.onDestroy();
     }
 
-    // ---------------------------------------------------------------- UI
+    @Override public void onBackPressed() {
+        if (currentTab != 0) selectTab(0);
+        else super.onBackPressed();
+    }
 
-    private int dp(float v) { return (int) (v * getResources().getDisplayMetrics().density); }
+    // ---------------------------------------------------------------- ui helpers
 
-    private TextView tv(String s, float size, int color, boolean bold) {
+    private int dp(float v) {
+        return (int) (v * getResources().getDisplayMetrics().density + 0.5f);
+    }
+
+    private TextView text(String s, float sp, int color, boolean medium) {
         TextView t = new TextView(this);
         t.setText(s);
-        t.setTextSize(size);
+        t.setTextSize(sp);
         t.setTextColor(color);
-        if (bold) t.setTypeface(Typeface.DEFAULT_BOLD);
+        t.setIncludeFontPadding(false);
+        if (medium) t.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
         return t;
     }
 
@@ -130,280 +220,967 @@ public class MainActivity extends Activity implements BleController.Listener {
         return g;
     }
 
-    private Button chip(String text, boolean selected) {
-        Button b = new Button(this);
-        b.setText(text);
-        b.setAllCaps(false);
-        b.setTextSize(13);
-        b.setTextColor(selected ? Color.WHITE : TEXT);
-        b.setBackground(bg(selected ? ACCENT2 : CARD2, 10));
-        b.setPadding(dp(6), 0, dp(6), 0);
-        b.setMinHeight(0);
-        b.setMinimumHeight(dp(34));
-        b.setMinWidth(0);
-        b.setMinimumWidth(0);
-        b.setIncludeFontPadding(false);
-        return b;
+    private GradientDrawable bgStroke(int color, float radius, int strokeColor, float width) {
+        GradientDrawable g = bg(color, radius);
+        g.setStroke(dp(width), strokeColor);
+        return g;
     }
 
-    private void styleChip(Button b, boolean selected, boolean isRed) {
-        b.setBackground(bg(selected ? (isRed ? RED : ACCENT2) : CARD2, 10));
-        b.setTextColor(selected ? Color.WHITE : TEXT);
+    private LinearLayout.LayoutParams lp(int w, int h) {
+        return new LinearLayout.LayoutParams(w, h);
     }
 
-    private void addSection(String title) {
-        TextView h = tv(title, 13, MUTED, true);
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        lp.topMargin = dp(18);
-        lp.bottomMargin = dp(6);
-        controlsBox.addView(h, lp);
+    private LinearLayout.LayoutParams lp(int w, int h, float weight) {
+        return new LinearLayout.LayoutParams(w, h, weight);
     }
 
-    private LinearLayout newRow() {
-        LinearLayout r = new LinearLayout(this);
-        r.setOrientation(LinearLayout.HORIZONTAL);
-        r.setGravity(Gravity.CENTER_VERTICAL);
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        lp.bottomMargin = dp(6);
-        controlsBox.addView(r, lp);
-        return r;
+    private LinearLayout.LayoutParams margins(int w, int h, int l, int t, int r, int b) {
+        LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(w, h);
+        p.setMargins(dp(l), dp(t), dp(r), dp(b));
+        return p;
     }
 
-    private Button addFlexButton(LinearLayout row, String text, View.OnClickListener l) {
-        Button b = chip(text, false);
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0,
-                ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-        lp.leftMargin = dp(3); lp.rightMargin = dp(3);
-        row.addView(b, lp);
-        b.setOnClickListener(l);
-        controlViews.add(b);
-        return b;
+    private LinearLayout row() {
+        LinearLayout l = new LinearLayout(this);
+        l.setOrientation(LinearLayout.HORIZONTAL);
+        l.setGravity(Gravity.CENTER_VERTICAL);
+        return l;
     }
 
-    private void addOptionRow(int dpId, String title, String[] labels, int[] values) {
-        LinearLayout row = newRow();
-        TextView label = tv(title, 13, TEXT, false);
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(86),
-                ViewGroup.LayoutParams.WRAP_CONTENT);
-        row.addView(label, lp);
-        List<Button> list = new ArrayList<>();
-        for (int i = 0; i < labels.length; i++) {
-            final int val = values[i];
-            Button b = addFlexButton(row, labels[i], v -> send(dpId, val));
-            list.add(b);
+    private LinearLayout column() {
+        LinearLayout l = new LinearLayout(this);
+        l.setOrientation(LinearLayout.VERTICAL);
+        return l;
+    }
+
+    private StateListDrawable pillBg(boolean selected, boolean danger) {
+        StateListDrawable s = new StateListDrawable();
+        GradientDrawable pressed = bg(selected ? (danger ? 0xFFC0463F : ACCENT_DARK) : 0xFFE4EDEE, 12);
+        GradientDrawable normal = selected ? bg(danger ? DANGER : ACCENT, 12) : bg(0xFFF2F6F7, 12);
+        if (!selected) normal.setStroke(dp(1), LINE);
+        s.addState(new int[]{android.R.attr.state_pressed}, pressed);
+        s.addState(new int[]{}, normal);
+        return s;
+    }
+
+    private TextView pill(String label, boolean selected, boolean danger, float sp) {
+        TextView t = text(label, sp, selected ? WHITE : (danger ? DANGER : INK_SOFT),
+                selected || danger);
+        t.setGravity(Gravity.CENTER);
+        t.setPadding(dp(3), 0, dp(3), 0);
+        t.setBackground(pillBg(selected, danger));
+        t.setClickable(true);
+        t.setFocusable(true);
+        return t;
+    }
+
+    private void stylePill(TextView t, boolean selected, boolean danger) {
+        t.setBackground(pillBg(selected, danger));
+        t.setTextColor(selected ? WHITE : (danger ? DANGER : INK_SOFT));
+        t.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+    }
+
+    private LinearLayout card(LinearLayout parent) {
+        LinearLayout c = column();
+        c.setBackground(bg(SURFACE, 20));
+        c.setElevation(dp(1.2f));
+        c.setPadding(dp(16), dp(16), dp(16), dp(16));
+        parent.addView(c, margins(ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 0, 0, 0, 12));
+        return c;
+    }
+
+    private void section(LinearLayout parent, int iconType, String title, String hint) {
+        LinearLayout r = row();
+        parent.addView(r, margins(ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 2, 16, 2, 8));
+        IconView ic = new IconView(this);
+        ic.setIcon(iconType);
+        ic.setTint(ACCENT);
+        r.addView(ic, lp(dp(17), dp(17)));
+        TextView t = text(title, 12.5f, INK, true);
+        t.setLetterSpacing(0.03f);
+        t.setPadding(dp(7), 0, 0, 0);
+        r.addView(t, lp(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        if (hint != null) r.addView(text(hint, 10.5f, MUTED, false));
+    }
+
+    private void divider(LinearLayout card) {
+        View v = new View(this);
+        v.setBackgroundColor(LINE);
+        card.addView(v, margins(ViewGroup.LayoutParams.MATCH_PARENT, dp(1), 0, 10, 0, 10));
+    }
+
+    private ScrollView makePage() {
+        ScrollView sv = new ScrollView(this);
+        sv.setFillViewport(true);
+        sv.setClipToPadding(false);
+        sv.setVerticalScrollBarEnabled(false);
+        sv.setOverScrollMode(View.OVER_SCROLL_NEVER);
+        LinearLayout content = column();
+        content.setPadding(dp(18), dp(2), dp(18), dp(30));
+        sv.addView(content, new ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        return sv;
+    }
+
+    private LinearLayout pageContent(ScrollView sv) {
+        return (LinearLayout) sv.getChildAt(0);
+    }
+
+    private void tintSwitch(Switch s) {
+        int[][] states = new int[][]{
+                new int[]{android.R.attr.state_checked},
+                new int[]{-android.R.attr.state_checked}
+        };
+        s.setThumbTintList(new ColorStateList(states, new int[]{ACCENT, WHITE}));
+        s.setTrackTintList(new ColorStateList(states, new int[]{0x660E8C8C, 0xFFC7D4D8}));
+    }
+
+    // ---------------------------------------------------------------- build
+
+    private void buildUi() {
+        LinearLayout root = column();
+        root.setBackgroundColor(BG);
+        root.addView(buildHeader(), new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        root.addView(buildTabs(), new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        pageHost = new FrameLayout(this);
+        root.addView(pageHost, lp(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+
+        controlScroll = makePage();
+        controlContent = pageContent(controlScroll);
+        settingsScroll = makePage();
+        settingsContent = pageContent(settingsScroll);
+        logScroll = makePage();
+        logContent = pageContent(logScroll);
+
+        pageHost.addView(controlScroll, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        pageHost.addView(settingsScroll, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        pageHost.addView(logScroll, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
+        buildControlPage(controlContent);
+        buildSettingsPage(settingsContent);
+        buildLogPage(logContent);
+
+        setContentView(root);
+        selectTab(0);
+        updateConnectionUi();
+        refreshAllControls();
+        setControlsEnabled(false);
+        updateHero();
+        updateStatusBox();
+        ui.postDelayed(this::autoCheckUpdates, 1500);
+    }
+
+    private View buildHeader() {
+        LinearLayout header = row();
+        header.setPadding(dp(20), dp(12), dp(18), dp(6));
+
+        FrameLayout mark = new FrameLayout(this);
+        mark.setBackground(bg(ACCENT, 12));
+        IconView markIcon = new IconView(this);
+        markIcon.setIcon(IconView.TOILET);
+        markIcon.setTint(WHITE);
+        mark.addView(markIcon, new FrameLayout.LayoutParams(dp(22), dp(22), Gravity.CENTER));
+        header.addView(mark, lp(dp(38), dp(38)));
+
+        LinearLayout titles = column();
+        titles.setPadding(dp(11), 0, 0, 0);
+        TextView title = text("AI马桶智联", 19, INK, true);
+        title.setLetterSpacing(-0.01f);
+        headerSub = text("智能卫浴 · 本地直连", 10.5f, MUTED, false);
+        headerSub.setPadding(0, dp(2), 0, 0);
+        titles.addView(title);
+        titles.addView(headerSub);
+        header.addView(titles, lp(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        statusPill = row();
+        statusPill.setPadding(dp(10), dp(6), dp(10), dp(6));
+        statusDot = new View(this);
+        statusPill.addView(statusDot, lp(dp(7), dp(7)));
+        statusPillText = text("未连接", 11, MUTED, true);
+        statusPillText.setPadding(dp(5), 0, 0, 0);
+        statusPill.addView(statusPillText);
+        statusPill.setOnClickListener(v -> {
+            selectTab(0);
+            controlScroll.smoothScrollTo(0, 0);
+        });
+        header.addView(statusPill);
+        return header;
+    }
+
+    private View buildTabs() {
+        LinearLayout holder = column();
+        holder.setPadding(dp(18), dp(2), dp(18), dp(10));
+        LinearLayout bar = row();
+        bar.setBackground(bg(0xFFE9EFF1, 14));
+        bar.setPadding(dp(4), dp(4), dp(4), dp(4));
+        String[] labels = {"控制", "设置", "日志"};
+        for (int i = 0; i < 3; i++) {
+            final int index = i;
+            TextView t = text(labels[i], 13, MUTED, true);
+            t.setGravity(Gravity.CENTER);
+            t.setClickable(true);
+            t.setFocusable(true);
+            t.setOnClickListener(v -> selectTab(index));
+            bar.addView(t, lp(0, dp(36), 1f));
+            tabs[i] = t;
         }
+        holder.addView(bar, lp(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        return holder;
+    }
+
+    private void selectTab(int index) {
+        currentTab = index;
+        for (int i = 0; i < tabs.length; i++) {
+            boolean sel = i == index;
+            tabs[i].setBackground(sel ? bg(SURFACE, 11) : null);
+            tabs[i].setElevation(sel ? dp(1.2f) : 0);
+            tabs[i].setTextColor(sel ? INK : MUTED);
+        }
+        controlScroll.setVisibility(index == 0 ? View.VISIBLE : View.GONE);
+        settingsScroll.setVisibility(index == 1 ? View.VISIBLE : View.GONE);
+        logScroll.setVisibility(index == 2 ? View.VISIBLE : View.GONE);
+        if (index == 2) {
+            logScroll.post(() -> logScroll.fullScroll(View.FOCUS_DOWN));
+        }
+    }
+
+    // ---------------------------------------------------------------- control page
+
+    private void buildControlPage(LinearLayout content) {
+        buildConnectCard(content);
+        buildUpdateBanner(content);
+        buildHero(content);
+
+        section(content, IconView.TUNE, "功能", "12 项");
+        buildFunctionCard(content);
+
+        section(content, IconView.THERMO, "温度调节", "4 项");
+        LinearLayout temp = card(content);
+        addOptionRow(temp, 24, "水温", new String[]{"关", "35°", "37°", "40°"}, new int[]{0, 350, 370, 400});
+        addOptionRow(temp, 25, "座温", new String[]{"关", "35°", "37°", "39°"}, new int[]{0, 350, 370, 390});
+        addOptionRow(temp, 26, "风温", new String[]{"1档", "2档", "3档", "4档"}, new int[]{1, 2, 3, 4});
+        addOptionRow(temp, 27, "智能温度", new String[]{"关闭", "春秋", "夏", "冬"}, new int[]{0, 1, 2, 4});
+
+        section(content, IconView.DROP, "清洗", "水压、位置与按摩");
+        LinearLayout clean = card(content);
+        addSliderRow(clean, 29, "清洗水压", IconView.PRESSURE);
+        addSliderRow(clean, 30, "清洗位置", IconView.POSITION);
+        divider(clean);
+        TextView massage = text("按摩模式", 11.5f, MUTED, true);
+        massage.setLetterSpacing(0.04f);
+        clean.addView(massage, margins(ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 0, 0, 0, 8));
+        LinearLayout mg = column();
+        clean.addView(mg);
+        addToggleGrid(mg, new int[]{31, 32, 33, 34},
+                new int[]{IconView.BIDET, IconView.BUBBLE, IconView.THERMO, IconView.PRESSURE},
+                new String[]{"移动清洗", "坐浴模式", "冷热按摩", "强弱按摩"});
+
+        section(content, IconView.SENSOR, "智能感应", null);
+        LinearLayout sense = card(content);
+        LinearLayout sg = column();
+        sense.addView(sg);
+        addToggleGrid(sg, new int[]{46, 47, 48, 49},
+                new int[]{IconView.FLUSH, IconView.DROP, IconView.LID, IconView.SENSOR},
+                new String[]{"自动冲水", "入座润壁", "智能翻盖", "脚部感应"});
+    }
+
+    private void buildConnectCard(LinearLayout parent) {
+        LinearLayout c = card(parent);
+        scanBox = column();
+        connectedBox = column();
+        c.addView(scanBox);
+        c.addView(connectedBox);
+
+        LinearLayout head = row();
+        FrameLayout av = new FrameLayout(this);
+        av.setBackground(bg(ACCENT_SOFT, 21));
+        IconView bt = new IconView(this);
+        bt.setIcon(IconView.BLUETOOTH);
+        bt.setTint(ACCENT);
+        av.addView(bt, new FrameLayout.LayoutParams(dp(22), dp(22), Gravity.CENTER));
+        head.addView(av, lp(dp(42), dp(42)));
+        LinearLayout info = column();
+        info.setPadding(dp(12), 0, 0, 0);
+        info.addView(text("连接智能马桶", 15, INK, true));
+        info.addView(text("扫描附近设备，选择 TT 开头的马桶", 10.5f, MUTED, false));
+        head.addView(info, lp(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        scanBox.addView(head);
+
+        scanBtn = pill("开始扫描", true, false, 13);
+        scanBtn.setOnClickListener(v -> toggleScan());
+        scanBox.addView(scanBtn, margins(ViewGroup.LayoutParams.MATCH_PARENT, dp(44), 0, 14, 0, 0));
+
+        scanHintRow = row();
+        ProgressBar pb = new ProgressBar(this);
+        pb.setIndeterminate(true);
+        pb.getIndeterminateDrawable().setTint(ACCENT);
+        scanHintRow.addView(pb, lp(dp(14), dp(14)));
+        scanHint = text("正在搜索附近设备…", 10.5f, MUTED, false);
+        scanHint.setPadding(dp(6), 0, 0, 0);
+        scanHintRow.addView(scanHint);
+        scanBox.addView(scanHintRow, margins(ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 0, 10, 0, 0));
+
+        deviceBox = column();
+        scanBox.addView(deviceBox, margins(ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 0, 8, 0, 0));
+
+        showAllRow = row();
+        showAllRow.setPadding(0, dp(8), 0, 0);
+        showAllSwitch = new Switch(this);
+        showAllSwitch.setText("显示全部蓝牙设备");
+        showAllSwitch.setTextSize(11);
+        showAllSwitch.setTextColor(MUTED);
+        tintSwitch(showAllSwitch);
+        showAllSwitch.setOnCheckedChangeListener((b, checked) -> rebuildDeviceList());
+        showAllRow.addView(showAllSwitch);
+        scanBox.addView(showAllRow);
+
+        LinearLayout top = row();
+        View dot = new View(this);
+        dot.setBackground(bg(GREEN, 10));
+        top.addView(dot, lp(dp(8), dp(8)));
+        LinearLayout info2 = column();
+        info2.setPadding(dp(10), 0, 0, 0);
+        LinearLayout nameRow = row();
+        connName = text("", 15, INK, true);
+        connName.setOnLongClickListener(v -> {
+            if (connected) renameDevice(connectedAddr, connectedName);
+            return true;
+        });
+        nameRow.addView(connName);
+        syncChip = text("同步中", 9.5f, WARM, true);
+        syncChip.setPadding(dp(7), dp(2), dp(7), dp(2));
+        syncChip.setBackground(bg(WARM_SOFT, 8));
+        nameRow.addView(syncChip, margins(ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 8, 0, 0, 0));
+        info2.addView(nameRow);
+        connSub = text("", 10.5f, MUTED, false);
+        connSub.setPadding(0, dp(2), 0, 0);
+        info2.addView(connSub);
+        top.addView(info2, lp(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        connectedBox.addView(top);
+
+        LinearLayout actions = row();
+        TextView refresh = pill("刷新状态", false, false, 11.5f);
+        refresh.setOnClickListener(v -> ble.sendQuery());
+        TextView resync = pill("重新同步", false, false, 11.5f);
+        resync.setOnClickListener(v -> ble.resync());
+        TextView disc = pill("断开", false, true, 11.5f);
+        disc.setOnClickListener(v -> ble.disconnect());
+        actions.addView(refresh, margins(0, dp(36), 0, 0, 4, 0));
+        ((LinearLayout.LayoutParams) refresh.getLayoutParams()).weight = 1f;
+        actions.addView(resync, margins(0, dp(36), 2, 0, 2, 0));
+        ((LinearLayout.LayoutParams) resync.getLayoutParams()).weight = 1f;
+        actions.addView(disc, margins(0, dp(36), 4, 0, 0, 0));
+        ((LinearLayout.LayoutParams) disc.getLayoutParams()).weight = 1f;
+        controlViews.add(refresh);
+        controlViews.add(resync);
+        controlViews.add(disc);
+        connectedBox.addView(actions, margins(ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 0, 12, 0, 0));
+    }
+
+    private void buildHero(LinearLayout parent) {
+        FrameLayout hero = new FrameLayout(this);
+        GradientDrawable g = new GradientDrawable(GradientDrawable.Orientation.TL_BR,
+                new int[]{0xFF11918C, 0xFF0A5A70});
+        g.setCornerRadius(dp(22));
+        hero.setBackground(g);
+        hero.setElevation(dp(2));
+        parent.addView(hero, margins(ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 0, 0, 0, 14));
+
+        IconView art = new IconView(this);
+        art.setIcon(IconView.TOILET);
+        art.setTint(WHITE);
+        art.setAlpha(0.15f);
+        FrameLayout.LayoutParams alp = new FrameLayout.LayoutParams(dp(104), dp(104),
+                Gravity.END | Gravity.TOP);
+        alp.topMargin = dp(6);
+        alp.rightMargin = dp(8);
+        hero.addView(art, alp);
+
+        LinearLayout c = column();
+        c.setPadding(dp(18), dp(16), dp(18), dp(16));
+        hero.addView(c, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        LinearLayout top = row();
+        TextView label = text("当前状态", 10.5f, 0xB3FFFFFF, true);
+        label.setLetterSpacing(0.06f);
+        top.addView(label);
+        heroChip = text("离线", 10, WHITE, true);
+        heroChip.setPadding(dp(8), dp(3), dp(8), dp(3));
+        heroChip.setBackground(bg(0x2EFFFFFF, 9));
+        top.addView(heroChip, margins(ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 8, 0, 0, 0));
+        top.addView(new View(this), lp(0, 1, 1f));
+        c.addView(top);
+
+        TextView modeLabel = text("当前功能", 10, 0x8CFFFFFF, false);
+        modeLabel.setPadding(0, dp(9), 0, 0);
+        c.addView(modeLabel);
+        heroMode = text("未连接", 30, WHITE, true);
+        heroMode.setLetterSpacing(-0.02f);
+        heroMode.setPadding(0, dp(1), 0, 0);
+        c.addView(heroMode);
+
+        LinearLayout metrics = row();
+        metrics.setPadding(0, dp(15), 0, 0);
+        heroWater = addHeroMetric(metrics, "水温");
+        heroSeat = addHeroMetric(metrics, "座温");
+        heroWind = addHeroMetric(metrics, "风温");
+        heroPressure = addHeroMetric(metrics, "水压");
+        c.addView(metrics);
+
+        lastSyncText = text("最后同步 —", 9.5f, 0x80FFFFFF, false);
+        lastSyncText.setPadding(0, dp(13), 0, 0);
+        c.addView(lastSyncText);
+    }
+
+    private TextView addHeroMetric(LinearLayout row, String label) {
+        LinearLayout col = column();
+        TextView l = text(label, 9.5f, 0x8CFFFFFF, false);
+        TextView v = text("—", 15, WHITE, true);
+        v.setPadding(0, dp(2), 0, 0);
+        col.addView(l);
+        col.addView(v);
+        row.addView(col, lp(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        return v;
+    }
+
+    private void buildFunctionCard(LinearLayout parent) {
+        LinearLayout c = card(parent);
+        c.setPadding(dp(10), dp(10), dp(10), dp(10));
+        LinearLayout grid = column();
+        c.addView(grid);
+        for (int r = 0; r < 4; r++) {
+            LinearLayout line = row();
+            grid.addView(line, margins(ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT, 0, 0, 0, 0));
+            for (int col = 0; col < 3; col++) {
+                int index = r * 3 + col;
+                LinearLayout tile = column();
+                tile.setGravity(Gravity.CENTER);
+                tile.setPadding(dp(4), dp(10), dp(4), dp(9));
+                tile.setBackground(bg(NEUTRAL, 16));
+                tile.setClickable(true);
+                tile.setFocusable(true);
+                final int mode = index + 1;
+                tile.setOnClickListener(v -> send(28, mode));
+
+                FrameLayout iconBox = new FrameLayout(this);
+                iconBox.setBackground(bg(SURFACE, 20));
+                IconView icon = new IconView(this);
+                icon.setIcon(FUNC_ICONS[index]);
+                icon.setTint(INK_SOFT);
+                iconBox.addView(icon, new FrameLayout.LayoutParams(dp(22), dp(22), Gravity.CENTER));
+                tile.addView(iconBox, lp(dp(40), dp(40)));
+
+                TextView label = text(FUNC_NAMES[index], 10.5f, INK, false);
+                label.setPadding(0, dp(6), 0, 0);
+                tile.addView(label);
+                line.addView(tile, margins(0, ViewGroup.LayoutParams.WRAP_CONTENT, 4, 4, 4, 4));
+                ((LinearLayout.LayoutParams) tile.getLayoutParams()).weight = 1f;
+
+                funcTiles[index] = new FuncTile(tile, iconBox, icon, label);
+                controlViews.add(tile);
+            }
+        }
+
+        TextView stop = pill("停止当前功能", false, true, 12.5f);
+        stop.setBackground(bg(DANGER_SOFT, 13));
+        stop.setTextColor(DANGER);
+        stop.setOnClickListener(v -> send(28, 0));
+        c.addView(stop, margins(ViewGroup.LayoutParams.MATCH_PARENT, dp(42), 0, 8, 0, 0));
+        controlViews.add(stop);
+    }
+
+    private void addOptionRow(LinearLayout card, int dpId, String title, String[] labels, int[] values) {
+        LinearLayout row = row();
+        row.setPadding(0, dp(4), 0, dp(4));
+        TextView label = text(title, 12.5f, INK, false);
+        row.addView(label, lp(dp(64), ViewGroup.LayoutParams.WRAP_CONTENT));
+        LinearLayout opts = row();
+        row.addView(opts, lp(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        List<TextView> list = new ArrayList<>();
+        for (int i = 0; i < labels.length; i++) {
+            final int value = values[i];
+            TextView p = pill(labels[i], false, false, labels.length > 4 ? 10.5f : 11.5f);
+            p.setOnClickListener(v -> send(dpId, value));
+            opts.addView(p, margins(0, dp(34), 3, 0, 3, 0));
+            ((LinearLayout.LayoutParams) p.getLayoutParams()).weight = 1f;
+            list.add(p);
+            controlViews.add(p);
+        }
+        card.addView(row);
         optionButtons.put(dpId, list);
         optionValues.put(dpId, values);
         refreshOption(dpId);
     }
 
-    private void addToggleRow(int dpId, String title) {
-        LinearLayout row = newRow();
-        TextView label = tv(title, 13, TEXT, false);
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(86),
-                ViewGroup.LayoutParams.WRAP_CONTENT);
-        row.addView(label, lp);
-        Button b = addFlexButton(row, "关闭", v -> toggleDp(dpId));
-        toggleButtons.put(dpId, b);
-        refreshToggle(dpId);
-    }
+    private void addSliderRow(LinearLayout card, int dpId, String title, int iconType) {
+        LinearLayout head = row();
+        head.setPadding(0, dp(4), 0, dp(2));
+        IconView ic = new IconView(this);
+        ic.setIcon(iconType);
+        ic.setTint(ACCENT);
+        head.addView(ic, lp(dp(15), dp(15)));
+        TextView t = text(title, 12.5f, INK, false);
+        t.setPadding(dp(6), 0, 0, 0);
+        head.addView(t, lp(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        TextView badge = text("2 档", 10.5f, ACCENT, true);
+        badge.setBackground(bg(ACCENT_SOFT, 8));
+        badge.setPadding(dp(8), dp(3), dp(8), dp(3));
+        head.addView(badge);
+        card.addView(head);
+        sliderBadges.put(dpId, badge);
 
-    private void addSwitchRow(int dpId, String title) {
-        Switch s = new Switch(this);
-        s.setText(title);
-        s.setTextSize(14);
-        s.setTextColor(TEXT);
-        s.setPadding(0, dp(4), 0, dp(4));
-        s.setOnCheckedChangeListener((buttonView, isChecked) -> {
-            if (updatingUi) return;
-            send(dpId, isChecked ? 1 : 0);
+        SeekBar sb = new SeekBar(this);
+        sb.setMax(3);
+        sb.setProgress(1);
+        sb.setSplitTrack(false);
+        sb.setPadding(dp(10), 0, dp(10), 0);
+        sb.setProgressDrawable(seekTrack());
+        sb.setThumb(seekThumb());
+        sb.setThumbOffset(0);
+        sb.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            @Override public void onProgressChanged(SeekBar seekBar, int progress, boolean fromUser) {
+                if (!fromUser) return;
+                updateSliderVisual(dpId, progress + 1);
+            }
+
+            @Override public void onStartTrackingTouch(SeekBar seekBar) {}
+
+            @Override public void onStopTrackingTouch(SeekBar seekBar) {
+                if (!updatingUi) send(dpId, seekBar.getProgress() + 1);
+            }
         });
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        lp.bottomMargin = dp(4);
-        controlsBox.addView(s, lp);
-        switches.put(dpId, s);
-        if (dpId != -1) controlViews.add(s);
-    }
+        card.addView(sb, margins(ViewGroup.LayoutParams.MATCH_PARENT, dp(34), 0, 2, 0, 0));
+        sliders.put(dpId, sb);
+        controlViews.add(sb);
 
-    private void buildUi() {
-        ScrollView scroll = new ScrollView(this);
-        scroll.setBackgroundColor(BG);
-        scroll.setFillViewport(true);
-        LinearLayout root = new LinearLayout(this);
-        root.setOrientation(LinearLayout.VERTICAL);
-        root.setPadding(dp(16), dp(16), dp(16), dp(32));
-        scroll.addView(root, new ViewGroup.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-
-        TextView title = tv("AI马桶智联", 24, TEXT, true);
-        root.addView(title);
-        statusText = tv("未连接", 13, MUTED, false);
-        statusText.setPadding(0, dp(4), 0, dp(10));
-        root.addView(statusText);
-
-        LinearLayout topRow = new LinearLayout(this);
-        topRow.setOrientation(LinearLayout.HORIZONTAL);
-        topRow.setGravity(Gravity.CENTER_VERTICAL);
-        root.addView(topRow);
-        scanBtn = chip("扫描设备", false);
-        scanBtn.setMinimumHeight(dp(40));
-        topRow.addView(scanBtn, new LinearLayout.LayoutParams(0,
-                ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        Button disc = chip("断开", false);
-        disc.setMinimumHeight(dp(40));
-        topRow.addView(disc, new LinearLayout.LayoutParams(0,
-                ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        Button refresh = chip("刷新状态", false);
-        refresh.setMinimumHeight(dp(40));
-        topRow.addView(refresh, new LinearLayout.LayoutParams(0,
-                ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        Button resync = chip("重新同步", false);
-        resync.setMinimumHeight(dp(40));
-        topRow.addView(resync, new LinearLayout.LayoutParams(0,
-                ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-
-        scanBtn.setOnClickListener(v -> {
-            if (ble.isScanning()) { ble.stopScan(); }
-            else { devices.clear(); rebuildDeviceList(); ble.startScan(); }
-        });
-        disc.setOnClickListener(v -> ble.disconnect());
-        refresh.setOnClickListener(v -> ble.sendQuery());
-        resync.setOnClickListener(v -> ble.resync());
-
-        showAllSwitch = new Switch(this);
-        showAllSwitch.setText("显示全部蓝牙设备");
-        showAllSwitch.setTextSize(12);
-        showAllSwitch.setTextColor(MUTED);
-        showAllSwitch.setOnCheckedChangeListener((b, c) -> rebuildDeviceList());
-        root.addView(showAllSwitch);
-
-        deviceBox = new LinearLayout(this);
-        deviceBox.setOrientation(LinearLayout.VERTICAL);
-        root.addView(deviceBox);
-
-        connText = tv("未连接", 16, TEXT, true);
-        connText.setPadding(0, dp(14), 0, dp(6));
-        connText.setOnLongClickListener(v -> {
-            if (connected) renameDevice(connectedAddr, connectedName);
-            return true;
-        });
-        root.addView(connText);
-
-        controlsBox = new LinearLayout(this);
-        controlsBox.setOrientation(LinearLayout.VERTICAL);
-        root.addView(controlsBox);
-
-        addSection("设备状态");
-        statusBox = tv("连接后自动同步设备状态", 13, MUTED, false);
-        statusBox.setLineSpacing(dp(2), 1f);
-        statusBox.setBackground(bg(CARD, 12));
-        statusBox.setPadding(dp(12), dp(10), dp(12), dp(10));
-        controlsBox.addView(statusBox);
-
-        buildControls();
-
-        addSection("日志");
-        logText = tv("", 10, MUTED, false);
-        logText.setTypeface(Typeface.MONOSPACE);
-        logText.setBackground(bg(CARD, 12));
-        logText.setPadding(dp(10), dp(8), dp(10), dp(8));
-        logText.setTextIsSelectable(true);
-        controlsBox.addView(logText);
-        LinearLayout logRow = newRow();
-        addFlexButton(logRow, "清空日志", v -> { log.setLength(0); logText.setText(""); });
-        addFlexButton(logRow, "复制日志", v -> {
-            android.content.ClipboardManager cm = (android.content.ClipboardManager)
-                    getSystemService(CLIPBOARD_SERVICE);
-            cm.setPrimaryClip(android.content.ClipData.newPlainText("log", log.toString()));
-            toast("日志已复制");
-        });
-
-        setContentView(scroll);
-        refreshAllControls();
-        setControlsEnabled(false);
-    }
-
-    private void buildControls() {
-        addSection("功能");
-        LinearLayout row = null;
-        for (int i = 0; i < FUNC_NAMES.length; i++) {
-            if (i % 3 == 0) row = newRow();
-            final int mode = i + 1;
-            Button b = addFlexButton(row, FUNC_NAMES[i], v -> send(28, mode));
-            funcButtons[i] = b;
+        LinearLayout marks = row();
+        List<TextView> markList = new ArrayList<>();
+        for (int i = 1; i <= 4; i++) {
+            TextView m = text(i + "档", 9, MUTED, false);
+            m.setGravity(Gravity.CENTER);
+            marks.addView(m, lp(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+            markList.add(m);
         }
-        LinearLayout stopRow = newRow();
-        Button stop = addFlexButton(stopRow, "停止", v -> send(28, 0));
-        stop.setTextColor(RED);
-        refreshFunctions();
+        card.addView(marks, margins(ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 0, 0, 0, 2));
+        sliderMarks.put(dpId, markList);
+        refreshSlider(dpId);
+    }
 
-        addSection("温度调节");
-        addOptionRow(24, "水温", new String[]{"关", "35°", "37°", "40°"}, new int[]{0, 350, 370, 400});
-        addOptionRow(25, "座温", new String[]{"关", "35°", "37°", "39°"}, new int[]{0, 350, 370, 390});
-        addOptionRow(26, "风温", new String[]{"1档", "2档", "3档", "4档"}, new int[]{1, 2, 3, 4});
-        addOptionRow(27, "智能温度", new String[]{"关闭", "春秋", "夏", "冬"}, new int[]{0, 1, 2, 4});
+    private void updateSliderVisual(int dpId, int value) {
+        value = Math.max(1, Math.min(4, value));
+        TextView badge = sliderBadges.get(dpId);
+        if (badge != null) badge.setText(value + " 档");
+        List<TextView> marks = sliderMarks.get(dpId);
+        if (marks != null) {
+            for (int i = 0; i < marks.size(); i++) {
+                boolean on = i + 1 == value;
+                marks.get(i).setTextColor(on ? ACCENT : MUTED);
+                marks.get(i).setTypeface(Typeface.create(
+                        on ? "sans-serif-medium" : "sans-serif", Typeface.NORMAL));
+            }
+        }
+    }
 
-        addSection("清洗调节");
-        addOptionRow(29, "清洗水压", new String[]{"1档", "2档", "3档", "4档"}, new int[]{1, 2, 3, 4});
-        addOptionRow(30, "清洗位置", new String[]{"1档", "2档", "3档", "4档"}, new int[]{1, 2, 3, 4});
-        addToggleRow(31, "移动清洗");
-        addToggleRow(32, "坐浴模式");
-        addToggleRow(33, "冷热按摩");
-        addToggleRow(34, "强弱按摩");
-
-        addSection("快捷开关");
-        addToggleRow(1, "电源");
-        addToggleRow(46, "自动冲水");
-        addToggleRow(47, "入座润壁");
-        addToggleRow(48, "智能翻盖");
-        addToggleRow(49, "脚部感应");
-
-        addSection("功能设置");
-        addSwitchRow(35, "自动连接附近设备");
-        addSwitchRow(36, "模拟人体入座");
-        addSwitchRow(37, "入座启动泡泡");
-        addSwitchRow(38, "UV紫外线杀菌");
-        addSwitchRow(39, "语音系统");
-        addOptionRow(40, "冲水方式", new String[]{"烘干前冲水", "离座后冲水"}, new int[]{0, 1});
-        addOptionRow(41, "雷达感应", new String[]{"1档", "2档", "3档", "4档", "5档"}, new int[]{1, 2, 3, 4, 5});
-        addOptionRow(42, "自动闭盖", new String[]{"0min", "1min", "2min", "5min"}, new int[]{0, 60, 120, 300});
-        addOptionRow(43, "水箱冲水", new String[]{"1min", "2min", "3min", "4min"}, new int[]{60, 120, 180, 240});
-        addOptionRow(44, "单次清洗", new String[]{"60s", "90s", "120s", "240s"}, new int[]{60, 90, 120, 240});
-        LinearLayout resetRow = newRow();
-        Button reset = addFlexButton(resetRow, "恢复默认设置", v -> confirmReset());
-        reset.setTextColor(RED);
-
-        addSection("APP");
-        addSwitchRow(-1, "启动时自动连接上次设备");
-        Switch auto = switches.get(-1);
+    private void refreshSlider(int dpId) {
+        SeekBar sb = sliders.get(dpId);
+        if (sb == null) return;
+        Long v = dp.get(dpId);
+        int value = v == null ? sb.getProgress() + 1 : (int) (long) v;
         updatingUi = true;
-        auto.setChecked(prefs.getBoolean("auto", false));
+        sb.setProgress(Math.max(0, Math.min(3, value - 1)));
         updatingUi = false;
-        auto.setOnCheckedChangeListener((b, c) -> {
-            if (updatingUi) return;
-            prefs.edit().putBoolean("auto", c).apply();
+        updateSliderVisual(dpId, value);
+    }
+
+    private android.graphics.drawable.Drawable seekTrack() {
+        GradientDrawable back = new GradientDrawable();
+        back.setColor(0xFFE1E9EB);
+        back.setCornerRadius(dp(4));
+        back.setSize(0, dp(7));
+        GradientDrawable prog = new GradientDrawable();
+        prog.setColor(ACCENT);
+        prog.setCornerRadius(dp(4));
+        prog.setSize(0, dp(7));
+        android.graphics.drawable.ClipDrawable clip = new android.graphics.drawable.ClipDrawable(
+                prog, Gravity.LEFT, android.graphics.drawable.ClipDrawable.HORIZONTAL);
+        android.graphics.drawable.LayerDrawable layers = new android.graphics.drawable.LayerDrawable(
+                new android.graphics.drawable.Drawable[]{back, clip});
+        layers.setId(0, android.R.id.background);
+        layers.setId(1, android.R.id.progress);
+        return layers;
+    }
+
+    private android.graphics.drawable.Drawable seekThumb() {
+        GradientDrawable g = new GradientDrawable();
+        g.setShape(GradientDrawable.OVAL);
+        g.setColor(WHITE);
+        g.setStroke(dp(2), ACCENT);
+        g.setSize(dp(20), dp(20));
+        return g;
+    }
+
+    private void addToggleGrid(LinearLayout parent, int[] ids, int[] icons, String[] labels) {
+        for (int r = 0; r < 2; r++) {
+            LinearLayout line = row();
+            parent.addView(line);
+            for (int c = 0; c < 2; c++) {
+                int i = r * 2 + c;
+                ToggleTile tile = makeToggleTile(ids[i], icons[i], labels[i]);
+                line.addView(tile.root, margins(0, ViewGroup.LayoutParams.WRAP_CONTENT,
+                        c == 0 ? 0 : 4, 4, c == 0 ? 4 : 0, 4));
+                ((LinearLayout.LayoutParams) tile.root.getLayoutParams()).weight = 1f;
+                toggleTiles.put(ids[i], tile);
+                controlViews.add(tile.root);
+            }
+        }
+    }
+
+    private ToggleTile makeToggleTile(int dpId, int iconType, String label) {
+        LinearLayout root = column();
+        root.setBackground(bg(NEUTRAL, 16));
+        root.setPadding(dp(11), dp(10), dp(11), dp(10));
+        root.setClickable(true);
+        root.setFocusable(true);
+        root.setOnClickListener(v -> toggleDp(dpId));
+
+        LinearLayout top = row();
+        FrameLayout iconBox = new FrameLayout(this);
+        iconBox.setBackground(bg(SURFACE, 17));
+        IconView icon = new IconView(this);
+        icon.setIcon(iconType);
+        icon.setTint(INK_SOFT);
+        iconBox.addView(icon, new FrameLayout.LayoutParams(dp(18), dp(18), Gravity.CENTER));
+        top.addView(iconBox, lp(dp(34), dp(34)));
+        top.addView(new View(this), lp(0, 1, 1f));
+        TextView state = text("关", 9.5f, MUTED, true);
+        state.setPadding(dp(7), dp(2), dp(7), dp(2));
+        state.setBackground(bg(0xFFEEF3F4, 8));
+        top.addView(state);
+        root.addView(top);
+
+        TextView name = text(label, 11.5f, INK, true);
+        name.setPadding(0, dp(8), 0, 0);
+        root.addView(name);
+        return new ToggleTile(root, iconBox, icon, name, state, dpId);
+    }
+
+    // ---------------------------------------------------------------- settings page
+
+    private void buildSettingsPage(LinearLayout content) {
+        section(content, IconView.TUNE, "设备", null);
+        LinearLayout deviceCard = card(content);
+
+        LinearLayout nameRow = row();
+        nameRow.setPadding(0, dp(8), 0, dp(8));
+        TextView nameTitle = text("设备名称", 13, INK, false);
+        nameRow.addView(nameTitle, lp(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        settingsName = text("—", 11.5f, MUTED, false);
+        nameRow.addView(settingsName);
+        IconView chev = new IconView(this);
+        chev.setIcon(IconView.RENAME);
+        chev.setTint(MUTED);
+        nameRow.addView(chev, margins(dp(15), dp(15), 8, 0, 0, 0));
+        nameRow.setClickable(true);
+        nameRow.setFocusable(true);
+        nameRow.setOnClickListener(v -> {
+            if (connected) renameDevice(connectedAddr, connectedName);
+            else toast("请先连接设备");
         });
-        // send() is not used for -1; the generic listener above is replaced here.
+        deviceCard.addView(nameRow);
+        controlViews.add(nameRow);
+
+        addLocalAutoRow(deviceCard);
+        addSwitchRow(deviceCard, 35, "设备自动连接附近设备", "由马桶固件执行");
+        addSwitchRow(deviceCard, 1, "电源", "整机开关");
+
+        LinearLayout addrRow = row();
+        addrRow.setPadding(0, dp(8), 0, dp(8));
+        addrRow.addView(text("设备地址", 13, INK, false),
+                lp(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        TextView addrValue = text("—", 11, MUTED, false);
+        addrRow.addView(addrValue);
+        deviceCard.addView(addrRow);
+
+        section(content, IconView.DROP, "功能设置", null);
+        LinearLayout funcCard = card(content);
+        addSwitchRow(funcCard, 36, "模拟人体入座", "用于测试感应功能");
+        addSwitchRow(funcCard, 37, "入座启动泡泡", null);
+        addSwitchRow(funcCard, 38, "UV 紫外线杀菌", null);
+        addSwitchRow(funcCard, 39, "语音系统", null);
+        divider(funcCard);
+        addOptionRow(funcCard, 40, "冲水方式", new String[]{"烘干前", "离座后"}, new int[]{0, 1});
+        addOptionRow(funcCard, 41, "雷达感应", new String[]{"1档", "2档", "3档", "4档", "5档"}, new int[]{1, 2, 3, 4, 5});
+        addOptionRow(funcCard, 42, "自动闭盖", new String[]{"0分", "1分", "2分", "5分"}, new int[]{0, 60, 120, 300});
+        addOptionRow(funcCard, 43, "水箱冲水", new String[]{"1分", "2分", "3分", "4分"}, new int[]{60, 120, 180, 240});
+        addOptionRow(funcCard, 44, "单次清洗", new String[]{"60s", "90s", "120s", "240s"}, new int[]{60, 90, 120, 240});
+
+        section(content, IconView.RESET, "维护", null);
+        LinearLayout maint = card(content);
+        TextView resetTitle = text("恢复默认设置", 13, DANGER, true);
+        maint.addView(resetTitle, margins(ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 0, 6, 0, 4));
+        TextView resetSub = text("将马桶恢复到出厂默认参数", 10.5f, MUTED, false);
+        maint.addView(resetSub);
+        maint.setOnClickListener(v -> confirmReset());
+        maint.setClickable(true);
+        maint.setFocusable(true);
+        controlViews.add(maint);
+
+        section(content, IconView.DOWNLOAD, "更新", null);
+        LinearLayout updateCard = card(content);
+        LinearLayout checkRow = row();
+        checkRow.setPadding(0, dp(8), 0, dp(8));
+        LinearLayout checkTexts = column();
+        checkTexts.addView(text("检查更新", 13, INK, false));
+        checkTexts.addView(text("从 GitHub Releases 获取最新版本", 10.5f, MUTED, false));
+        checkRow.addView(checkTexts, lp(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        updateValue = text("—", 11, MUTED, false);
+        checkRow.addView(updateValue);
+        IconView updChev = new IconView(this);
+        updChev.setIcon(IconView.CHEVRON);
+        updChev.setTint(MUTED);
+        checkRow.addView(updChev, margins(dp(14), dp(14), 8, 0, 0, 0));
+        checkRow.setClickable(true);
+        checkRow.setFocusable(true);
+        checkRow.setOnClickListener(v -> checkUpdates(true));
+        updateCard.addView(checkRow);
+        addInfoRow(updateCard, "当前版本", localVersionName + " (" + localVersionCode + ")");
+        addInfoRow(updateCard, "更新来源", "GitHub · 公开仓库");
+
+        section(content, IconView.INFO, "诊断", null);
+        LinearLayout diagCard = card(content);
+        LinearLayout diagRow = row();
+        diagRow.setPadding(0, dp(6), 0, dp(6));
+        diagRow.addView(text("全部状态", 13, INK, false),
+                lp(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        diagValue = text("展开", 11, MUTED, false);
+        diagRow.addView(diagValue);
+        IconView chev2 = new IconView(this);
+        chev2.setIcon(IconView.CHEVRON);
+        chev2.setTint(MUTED);
+        diagRow.addView(chev2, margins(dp(14), dp(14), 8, 0, 0, 0));
+        diagCard.addView(diagRow);
+        diagnosticsText = text("连接后显示全部数据点", 10.5f, MUTED, false);
+        diagnosticsText.setTypeface(Typeface.MONOSPACE);
+        diagnosticsText.setLineSpacing(dp(2), 1f);
+        diagnosticsText.setBackground(bg(NEUTRAL, 12));
+        diagnosticsText.setPadding(dp(12), dp(10), dp(12), dp(10));
+        diagnosticsText.setVisibility(View.GONE);
+        diagCard.addView(diagnosticsText, margins(ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 0, 8, 0, 0));
+        diagRow.setClickable(true);
+        diagRow.setFocusable(true);
+        diagRow.setOnClickListener(v -> {
+            diagOpen = !diagOpen;
+            diagnosticsText.setVisibility(diagOpen ? View.VISIBLE : View.GONE);
+            diagValue.setText(diagOpen ? "收起" : "展开");
+        });
+        divider(diagCard);
+        addInfoRow(diagCard, "通信协议", "BLE · 1910 / 2B10 / 2B11");
+        addInfoRow(diagCard, "产品 PID", "q3s6ps");
+        addInfoRow(diagCard, "应用版本", localVersionName + " (" + localVersionCode + ")");
+
+        TextView footer = text("本地直连 · 无云端 · 仅供本人设备使用", 10, MUTED, false);
+        footer.setGravity(Gravity.CENTER);
+        content.addView(footer, margins(ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 0, 20, 0, 8));
+
+        this.addrValue = addrValue;
     }
 
-    private void confirmReset() {
-        new AlertDialog.Builder(this)
-                .setTitle("恢复默认设置")
-                .setMessage("确定要让马桶恢复出厂默认设置吗？")
-                .setPositiveButton("恢复", (d, w) -> send(45, 1))
-                .setNegativeButton("取消", null)
-                .show();
+    private TextView addrValue;
+
+    private void addLocalAutoRow(LinearLayout card) {
+        LinearLayout row = row();
+        row.setPadding(0, dp(8), 0, dp(8));
+        LinearLayout texts = column();
+        texts.addView(text("启动时自动连接", 13, INK, false));
+        texts.addView(text("打开 APP 后自动查找上次的设备", 10.5f, MUTED, false));
+        row.addView(texts, lp(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        autoSwitch = new Switch(this);
+        tintSwitch(autoSwitch);
+        autoSwitch.setChecked(prefs.getBoolean("auto", false));
+        autoSwitch.setOnCheckedChangeListener((b, checked) -> {
+            if (!updatingUi) prefs.edit().putBoolean("auto", checked).apply();
+        });
+        row.addView(autoSwitch);
+        card.addView(row);
     }
 
-    // ---------------------------------------------------------------- device list
+    private void addSwitchRow(LinearLayout card, int dpId, String title, String subtitle) {
+        LinearLayout row = row();
+        row.setPadding(0, dp(8), 0, dp(8));
+        LinearLayout texts = column();
+        texts.addView(text(title, 13, INK, false));
+        if (subtitle != null) {
+            TextView sub = text(subtitle, 10.5f, MUTED, false);
+            sub.setPadding(0, dp(2), 0, 0);
+            texts.addView(sub);
+        }
+        row.addView(texts, lp(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        Switch s = new Switch(this);
+        tintSwitch(s);
+        s.setOnCheckedChangeListener((b, checked) -> {
+            if (!updatingUi) send(dpId, checked ? 1 : 0);
+        });
+        row.addView(s);
+        card.addView(row);
+        switches.put(dpId, s);
+        controlViews.add(s);
+        refreshSwitch(dpId);
+    }
+
+    private void addInfoRow(LinearLayout card, String title, String value) {
+        LinearLayout row = row();
+        row.setPadding(0, dp(6), 0, dp(6));
+        row.addView(text(title, 12.5f, INK, false),
+                lp(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        row.addView(text(value, 10.5f, MUTED, false));
+        card.addView(row);
+    }
+
+    // ---------------------------------------------------------------- log page
+
+    private void buildLogPage(LinearLayout content) {
+        LinearLayout top = row();
+        top.setPadding(0, dp(8), 0, dp(10));
+        IconView ic = new IconView(this);
+        ic.setIcon(IconView.LOG);
+        ic.setTint(ACCENT);
+        top.addView(ic, lp(dp(18), dp(18)));
+        TextView title = text("通信日志", 13.5f, INK, true);
+        title.setPadding(dp(7), 0, 0, 0);
+        top.addView(title);
+        logCount = text("0 条", 10.5f, MUTED, false);
+        logCount.setPadding(dp(8), dp(2), 0, 0);
+        top.addView(logCount, lp(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        TextView copy = pill("复制", false, false, 11);
+        copy.setPadding(dp(12), 0, dp(12), 0);
+        copy.setOnClickListener(v -> copyLog());
+        top.addView(copy, lp(ViewGroup.LayoutParams.WRAP_CONTENT, dp(32)));
+        TextView clear = pill("清空", false, true, 11);
+        clear.setPadding(dp(12), 0, dp(12), 0);
+        clear.setOnClickListener(v -> clearLog());
+        top.addView(clear, margins(ViewGroup.LayoutParams.WRAP_CONTENT, dp(32), 6, 0, 0, 0));
+        content.addView(top);
+
+        LinearLayout logCard = card(content);
+        logText = text("", 9.5f, INK_SOFT, false);
+        logText.setTypeface(Typeface.MONOSPACE);
+        logText.setLineSpacing(dp(2), 1f);
+        logText.setTextIsSelectable(true);
+        logText.setBackground(bg(NEUTRAL, 12));
+        logText.setPadding(dp(12), dp(10), dp(12), dp(10));
+        logText.setMinHeight(dp(380));
+        logCard.addView(logText, lp(ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT));
+        logHint = text("→ 发送报文　　← 接收报文　　其余为连接状态", 10, MUTED, false);
+        logHint.setPadding(dp(2), dp(10), 0, 0);
+        content.addView(logHint);
+    }
+
+    private void appendLog(String prefix, String line) {
+        String entry = clockSec.format(new Date()) + "  " + prefix + line;
+        log.append(entry).append('\n');
+        logLines++;
+        if (log.length() > 16000) {
+            log.delete(0, log.length() - 16000);
+            logLines = 0;
+            for (int i = 0; i < log.length(); i++) if (log.charAt(i) == '\n') logLines++;
+        }
+        if (logText != null) logText.setText(log.toString());
+        if (logCount != null) logCount.setText(logLines + " 条");
+        if (currentTab == 2 && logScroll != null) {
+            logScroll.post(() -> logScroll.fullScroll(View.FOCUS_DOWN));
+        }
+    }
+
+    private void clearLog() {
+        log.setLength(0);
+        logLines = 0;
+        if (logText != null) logText.setText("");
+        if (logCount != null) logCount.setText("0 条");
+    }
+
+    private void copyLog() {
+        ClipboardManager cm = (ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
+        if (cm != null) {
+            cm.setPrimaryClip(ClipData.newPlainText("log", log.toString()));
+            toast("日志已复制");
+        }
+    }
+
+    // ---------------------------------------------------------------- connection ui
+
+    private void toggleScan() {
+        if (ble.isScanning()) ble.stopScan();
+        else {
+            devices.clear();
+            rebuildDeviceList();
+            ble.startScan();
+        }
+    }
+
+    private void updateConnectionUi() {
+        if (connectedBox == null) return;
+        connectedBox.setVisibility(connected ? View.VISIBLE : View.GONE);
+        scanBox.setVisibility(connected ? View.GONE : View.VISIBLE);
+        scanBtn.setText(scanning ? "停止扫描" : "开始扫描");
+        scanHintRow.setVisibility(scanning ? View.VISIBLE : View.GONE);
+        showAllRow.setVisibility(scanning || !devices.isEmpty() ? View.VISIBLE : View.GONE);
+        headerSub.setText(connected && !connectedName.isEmpty()
+                ? connectedName : "智能卫浴 · 本地直连");
+        if (connected) {
+            connName.setText(connectedName.isEmpty() ? "已连接" : connectedName);
+            connSub.setText(connectedAddr + " · 长按名称可改名");
+            if (settingsName != null) settingsName.setText(connectedName);
+            if (addrValue != null) addrValue.setText(connectedAddr);
+        } else {
+            if (settingsName != null) settingsName.setText("—");
+            if (addrValue != null) addrValue.setText("—");
+        }
+        if (connected) setHeaderPill("已连接", GREEN_SOFT, GREEN, GREEN);
+        else if (scanning) setHeaderPill("扫描中", ACCENT_SOFT, ACCENT, ACCENT);
+        else setHeaderPill("未连接", 0xFFEEF2F3, MUTED, 0xFFB8C4C8);
+    }
+
+    private void setHeaderPill(String label, int bgColor, int fgColor, int dotColor) {
+        statusPill.setBackground(bg(bgColor, 20));
+        statusPillText.setText(label);
+        statusPillText.setTextColor(fgColor);
+        statusDot.setBackground(bg(dotColor, 10));
+    }
+
+    private void setSyncChip(String label, int bgColor, int fgColor) {
+        syncChip.setText(label);
+        syncChip.setTextColor(fgColor);
+        syncChip.setBackground(bg(bgColor, 8));
+    }
 
     private void rebuildDeviceList() {
+        if (deviceBox == null) return;
         deviceBox.removeAllViews();
         rowNameViews.clear();
         rowSubViews.clear();
+        rowSignalViews.clear();
         boolean all = showAllSwitch != null && showAllSwitch.isChecked();
         List<BleController.DeviceItem> list = new ArrayList<>(devices.values());
         list.sort((a, b) -> {
@@ -417,39 +1194,64 @@ public class MainActivity extends Activity implements BleController.Listener {
             deviceBox.addView(deviceRow(it));
         }
         if (shown == 0) {
-            TextView t = tv(scanning ? "正在搜索适配的智能马桶…" : "未发现适配设备，点击“扫描设备”重试",
-                    12, MUTED, false);
-            t.setPadding(0, dp(8), 0, dp(8));
+            TextView t = text(scanning ? "正在搜索附近设备…" : "未发现适配设备，点击上方按钮重新扫描",
+                    11, MUTED, false);
+            t.setPadding(dp(4), dp(10), 0, dp(4));
             deviceBox.addView(t);
+        }
+        if (showAllRow != null) {
+            showAllRow.setVisibility(scanning || shown > 0 ? View.VISIBLE : View.GONE);
         }
     }
 
     private View deviceRow(BleController.DeviceItem it) {
-        LinearLayout box = new LinearLayout(this);
-        box.setOrientation(LinearLayout.HORIZONTAL);
-        box.setGravity(Gravity.CENTER_VERTICAL);
-        box.setBackground(bg(CARD, 12));
-        box.setPadding(dp(12), dp(9), dp(12), dp(9));
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        lp.bottomMargin = dp(6);
-        box.setLayoutParams(lp);
+        LinearLayout box = row();
+        box.setBackground(bg(NEUTRAL, 14));
+        box.setPadding(dp(10), dp(9), dp(10), dp(9));
+        box.setLayoutParams(margins(ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 0, 0, 0, 6));
 
-        LinearLayout texts = new LinearLayout(this);
-        texts.setOrientation(LinearLayout.VERTICAL);
-        box.addView(texts, new LinearLayout.LayoutParams(0,
-                ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        FrameLayout av = new FrameLayout(this);
+        av.setBackground(bg(it.toilet ? ACCENT_SOFT : 0xFFEDF2F3, 18));
+        if (it.toilet) {
+            TextView tt = text("TT", 10.5f, ACCENT, true);
+            tt.setGravity(Gravity.CENTER);
+            av.addView(tt, new FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        } else {
+            IconView bt = new IconView(this);
+            bt.setIcon(IconView.BLUETOOTH);
+            bt.setTint(MUTED);
+            av.addView(bt, new FrameLayout.LayoutParams(dp(16), dp(16), Gravity.CENTER));
+        }
+        box.addView(av, lp(dp(36), dp(36)));
+
+        LinearLayout texts = column();
+        texts.setPadding(dp(10), 0, dp(6), 0);
         String custom = prefs.getString("name:" + it.address, "");
-        String name = custom.isEmpty() ? (it.name == null || it.name.isEmpty() ? "未知设备" : it.name) : custom;
-        TextView nameView = tv(name + (it.toilet ? "  ·  适配" : ""), 15, it.toilet ? TEXT : MUTED, it.toilet);
-        TextView subView = tv(it.address + "   RSSI " + it.rssi, 11, MUTED, false);
+        String name = custom.isEmpty()
+                ? (it.name == null || it.name.isEmpty() ? "未知设备" : it.name) : custom;
+        TextView nameView = text("", 13.5f, it.toilet ? INK : INK_SOFT, true);
+        nameView.setText(deviceTitle(name, it.toilet));
+        TextView subView = text(it.address + "   " + it.rssi + " dBm", 9.5f, MUTED, false);
+        subView.setPadding(0, dp(2), 0, 0);
         texts.addView(nameView);
         texts.addView(subView);
+        box.addView(texts, lp(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        SignalView signal = new SignalView(this);
+        signal.setRssi(it.rssi);
+        signal.setColors(it.toilet ? ACCENT : MUTED, LINE);
+        box.addView(signal, margins(dp(18), dp(14), 4, 0, 8, 0));
+
+        TextView conn = text("连接", 10.5f, it.toilet ? ACCENT : MUTED, true);
+        conn.setPadding(dp(10), dp(4), dp(10), dp(4));
+        conn.setBackground(bg(it.toilet ? ACCENT_SOFT : 0xFFEEF2F3, 9));
+        box.addView(conn);
+
         rowNameViews.put(it.address, nameView);
         rowSubViews.put(it.address, subView);
-
-        TextView rssi = tv(it.toilet ? "连接" : "", 13, it.toilet ? ACCENT : MUTED, true);
-        box.addView(rssi);
+        rowSignalViews.put(it.address, signal);
 
         box.setOnClickListener(v -> {
             if (connected) return;
@@ -463,10 +1265,22 @@ public class MainActivity extends Activity implements BleController.Listener {
         return box;
     }
 
+    private CharSequence deviceTitle(String name, boolean toilet) {
+        if (!toilet) return name;
+        SpannableStringBuilder sb = new SpannableStringBuilder(name);
+        int start = sb.length();
+        sb.append("   适配");
+        sb.setSpan(new ForegroundColorSpan(ACCENT), start, sb.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        sb.setSpan(new RelativeSizeSpan(0.78f), start, sb.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        return sb;
+    }
+
     private void renameDevice(String addr, String current) {
         EditText et = new EditText(this);
         et.setInputType(InputType.TYPE_CLASS_TEXT);
         et.setText(current);
+        et.setSelection(et.getText().length());
+        et.setPadding(dp(18), dp(10), dp(18), dp(10));
         new AlertDialog.Builder(this)
                 .setTitle("修改设备名称")
                 .setView(et)
@@ -475,7 +1289,7 @@ public class MainActivity extends Activity implements BleController.Listener {
                     prefs.edit().putString("name:" + addr, n).apply();
                     if (addr.equals(connectedAddr)) {
                         connectedName = n;
-                        connText.setText("已连接：" + n + "  [" + addr + "]");
+                        updateConnectionUi();
                     }
                     rebuildDeviceList();
                 })
@@ -483,10 +1297,13 @@ public class MainActivity extends Activity implements BleController.Listener {
                 .show();
     }
 
-    // ---------------------------------------------------------------- commands
+    // ---------------------------------------------------------------- commands / state
 
     private void send(int dpId, int value) {
-        if (!connected) { toast("请先连接设备"); return; }
+        if (!connected) {
+            toast("请先连接设备");
+            return;
+        }
         dp.put(dpId, (long) value);
         dpText.remove(dpId);
         applyDp(dpId, (long) value);
@@ -499,10 +1316,13 @@ public class MainActivity extends Activity implements BleController.Listener {
                 dp.put(24, (long) (value == 1 ? 370 : value == 2 ? 0 : 400));
                 dp.put(25, (long) (value == 1 ? 370 : value == 2 ? 0 : 390));
                 dp.put(26, (long) (value == 1 ? 3 : value == 2 ? 1 : 4));
-                refreshOption(24); refreshOption(25); refreshOption(26);
+                refreshOption(24);
+                refreshOption(25);
+                refreshOption(26);
             }
         }
         updateStatusBox();
+        updateHero();
     }
 
     private void toggleDp(int dpId) {
@@ -514,101 +1334,162 @@ public class MainActivity extends Activity implements BleController.Listener {
         if (v instanceof Long) dp.put(id, (Long) v);
         else dpText.put(id, String.valueOf(v));
         switch (id) {
-            case 1: case 31: case 32: case 33: case 34:
+            case 1: case 35: case 36: case 37: case 38: case 39:
+                refreshSwitch(id);
+                break;
+            case 31: case 32: case 33: case 34:
             case 46: case 47: case 48: case 49:
                 refreshToggle(id);
                 break;
             case 24: case 25: case 26: case 27:
-            case 29: case 30: case 40: case 41: case 42: case 43: case 44:
+            case 40: case 41: case 42: case 43: case 44:
                 refreshOption(id);
                 break;
             case 28:
                 refreshFunctions();
                 break;
-            case 35: case 36: case 37: case 38: case 39:
-                refreshSwitch(id);
+            case 29: case 30:
+                refreshSlider(id);
                 break;
         }
         updateStatusBox();
+        updateHero();
     }
 
     private void refreshOption(int id) {
-        List<Button> list = optionButtons.get(id);
+        List<TextView> list = optionButtons.get(id);
         int[] vals = optionValues.get(id);
         if (list == null || vals == null) return;
         Long cur = dp.get(id);
         for (int i = 0; i < list.size(); i++) {
-            styleChip(list.get(i), cur != null && cur == vals[i], false);
+            stylePill(list.get(i), cur != null && cur == vals[i], false);
         }
     }
 
     private void refreshToggle(int id) {
-        Button b = toggleButtons.get(id);
-        if (b == null) return;
+        ToggleTile t = toggleTiles.get(id);
+        if (t == null) return;
         boolean on = dp.containsKey(id) && dp.get(id) == 1L;
-        styleChip(b, on, id == 1 || id == 46);
-        b.setText(on ? "开启" : "关闭");
+        t.root.setBackground(bg(on ? ACCENT_SOFT : NEUTRAL, 16));
+        t.icon.setTint(on ? ACCENT : INK_SOFT);
+        t.label.setTextColor(on ? ACCENT : INK);
+        t.state.setText(on ? "开" : "关");
+        t.state.setTextColor(on ? ACCENT : MUTED);
+        t.state.setBackground(bg(on ? ACCENT_SOFT2 : 0xFFEEF3F4, 8));
     }
 
     private void refreshSwitch(int id) {
         Switch s = switches.get(id);
         if (s == null) return;
-        boolean on = dp.containsKey(id) && dp.get(id) == 1L;
         updatingUi = true;
-        s.setChecked(on);
+        s.setChecked(dp.containsKey(id) && dp.get(id) == 1L);
         updatingUi = false;
     }
 
     private void refreshFunctions() {
         Long cur = dp.get(28);
-        for (int i = 0; i < funcButtons.length; i++) {
-            if (funcButtons[i] != null) styleChip(funcButtons[i], cur != null && cur == i + 1, false);
+        for (int i = 0; i < funcTiles.length; i++) {
+            FuncTile t = funcTiles[i];
+            if (t == null) continue;
+            boolean sel = cur != null && cur == i + 1;
+            t.root.setBackground(sel ? bgStroke(ACCENT_SOFT, 16, 0x330E8C8C, 1) : bg(NEUTRAL, 16));
+            t.iconBox.setBackground(bg(SURFACE, 20));
+            t.icon.setTint(sel ? ACCENT : INK_SOFT);
+            t.label.setTextColor(sel ? ACCENT : INK);
+            t.label.setTypeface(Typeface.create(
+                    sel ? "sans-serif-medium" : "sans-serif", Typeface.NORMAL));
         }
     }
 
     private void refreshAllControls() {
         for (int id : optionButtons.keySet()) refreshOption(id);
-        for (int id : toggleButtons.keySet()) refreshToggle(id);
-        for (int id : switches.keySet()) if (id != -1) refreshSwitch(id);
+        for (int id : switches.keySet()) refreshSwitch(id);
+        for (int id : toggleTiles.keySet()) refreshToggle(id);
+        for (int id : sliders.keySet()) refreshSlider(id);
         refreshFunctions();
-        updateStatusBox();
+        updateHero();
     }
 
     private void setControlsEnabled(boolean enabled) {
-        for (View v : controlViews) v.setEnabled(enabled);
-        for (Map.Entry<Integer, Switch> e : switches.entrySet()) {
-            if (e.getKey() != -1) e.getValue().setEnabled(enabled);
+        for (View v : controlViews) {
+            v.setEnabled(enabled);
+            v.setAlpha(enabled ? 1f : 0.5f);
+        }
+        for (Switch s : switches.values()) {
+            s.setEnabled(enabled);
+            s.setAlpha(enabled ? 1f : 0.5f);
         }
     }
 
+    private void updateHero() {
+        if (heroMode == null) return;
+        if (!connected) {
+            heroMode.setText("未连接");
+            setHeroChip("离线", 0x2EFFFFFF, WHITE);
+            heroWater.setText("—");
+            heroSeat.setText("—");
+            heroWind.setText("—");
+            heroPressure.setText("—");
+            lastSyncText.setText("最后同步 —");
+            return;
+        }
+        Long mode = dp.get(28);
+        if (mode == null) {
+            heroMode.setText("同步中…");
+            setHeroChip("等待数据", 0x2EFFFFFF, WHITE);
+        } else if (mode == 0) {
+            heroMode.setText("待机");
+            setHeroChip("待机", 0x33FFFFFF, WHITE);
+        } else {
+            heroMode.setText(friendly(28, mode));
+            setHeroChip("运行中", 0x4DFFFFFF, WHITE);
+        }
+        heroWater.setText(dpValue(24, 0));
+        heroSeat.setText(dpValue(25, 0));
+        heroWind.setText(dpValue(26, 1));
+        heroPressure.setText(dpValue(29, 1));
+        lastSyncText.setText(lastSyncAt == 0 ? "最后同步 —"
+                : "最后同步 " + clock.format(new Date(lastSyncAt)));
+    }
+
+    private void setHeroChip(String label, int bgColor, int fgColor) {
+        heroChip.setText(label);
+        heroChip.setTextColor(fgColor);
+        heroChip.setBackground(bg(bgColor, 9));
+    }
+
+    private String dpValue(int id, int def) {
+        Long v = dp.get(id);
+        if (v == null) return "—";
+        return friendly(id, v);
+    }
+
     private void updateStatusBox() {
-        if (statusBox == null) return;
+        if (diagnosticsText == null) return;
         StringBuilder sb = new StringBuilder();
         int shown = 0;
-        int max = Math.max(DP_NAMES.length, 64);
-        for (int id = 1; id <= max; id++) {
+        for (int id = 1; id <= 49; id++) {
             boolean hasNum = dp.containsKey(id);
             boolean hasText = dpText.containsKey(id);
             if (!hasNum && !hasText) continue;
-            if (shown++ > 0) sb.append("   ");
+            if (shown++ > 0) sb.append('\n');
             String name = id < DP_NAMES.length && !DP_NAMES[id].isEmpty()
                     ? DP_NAMES[id] : ("DP" + id);
-            sb.append(name).append(": ");
-            if (hasText) sb.append(dpText.get(id));
-            else sb.append(friendly(id, dp.get(id)));
-            if (shown % 3 == 0) sb.append('\n');
+            sb.append(String.format(Locale.US, "%02d", id)).append("  ")
+                    .append(name).append("：");
+            sb.append(hasText ? dpText.get(id) : friendly(id, dp.get(id)));
         }
         if (shown == 0) {
-            statusBox.setText(connected ? "已连接，等待设备状态…" : "连接后自动同步设备状态");
-            statusBox.setTextColor(MUTED);
+            diagnosticsText.setText(connected ? "已连接，等待设备状态…" : "连接后显示全部数据点");
+            diagnosticsText.setTextColor(MUTED);
         } else {
-            statusBox.setText(sb.toString().trim());
-            statusBox.setTextColor(TEXT);
+            diagnosticsText.setText(sb.toString().trim());
+            diagnosticsText.setTextColor(INK_SOFT);
         }
     }
 
     private String friendly(int id, Long v) {
-        if (v == null) return "-";
+        if (v == null) return "—";
         int x = (int) (long) v;
         switch (id) {
             case 1: case 31: case 32: case 33: case 34:
@@ -617,34 +1498,233 @@ public class MainActivity extends Activity implements BleController.Listener {
                 return x == 1 ? "开" : "关";
             case 24: case 25:
                 return x == 0 ? "关" : (x / 10) + "°";
-            case 26: case 29: case 30: case 41: return x + "档";
-            case 27: return x == 0 ? "关闭" : x == 1 ? "春秋" : x == 2 ? "夏" : "冬";
-            case 28: return x == 0 ? "停止" : (x >= 1 && x <= FUNC_NAMES.length ? FUNC_NAMES[x - 1] : String.valueOf(x));
-            case 40: return x == 0 ? "烘干前冲水" : "离座后冲水";
-            case 42: case 43: return (x / 60) + "min";
-            case 44: return x + "s";
-            default: return String.valueOf(x);
+            case 26: case 29: case 30: case 41:
+                return x + "档";
+            case 27:
+                return x == 0 ? "关闭" : x == 1 ? "春秋" : x == 2 ? "夏" : "冬";
+            case 28:
+                return x == 0 ? "停止" : (x >= 1 && x <= FUNC_NAMES.length ? FUNC_NAMES[x - 1] : String.valueOf(x));
+            case 40:
+                return x == 0 ? "烘干前冲水" : "离座后冲水";
+            case 42: case 43:
+                return (x / 60) + "min";
+            case 44:
+                return x + "s";
+            default:
+                return String.valueOf(x);
         }
     }
 
-    // ---------------------------------------------------------------- BLE callbacks
+    private void confirmReset() {
+        new AlertDialog.Builder(this)
+                .setTitle("恢复默认设置")
+                .setMessage("确定要让马桶恢复出厂默认设置吗？")
+                .setPositiveButton("恢复", (d, w) -> send(45, 1))
+                .setNegativeButton("取消", null)
+                .show();
+    }
+
+    // ---------------------------------------------------------------- updates
+
+    private void buildUpdateBanner(LinearLayout parent) {
+        updateBanner = row();
+        updateBanner.setBackground(bg(ACCENT_SOFT, 16));
+        updateBanner.setPadding(dp(14), dp(12), dp(14), dp(12));
+        IconView ic = new IconView(this);
+        ic.setIcon(IconView.DOWNLOAD);
+        ic.setTint(ACCENT);
+        updateBanner.addView(ic, lp(dp(18), dp(18)));
+        updateBannerText = text("发现新版本", 12, ACCENT, true);
+        updateBannerText.setPadding(dp(8), 0, 0, 0);
+        updateBanner.addView(updateBannerText, lp(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        IconView chev = new IconView(this);
+        chev.setIcon(IconView.CHEVRON);
+        chev.setTint(ACCENT);
+        updateBanner.addView(chev, lp(dp(15), dp(15)));
+        updateBanner.setOnClickListener(v -> {
+            if (latestUpdate != null) showUpdateDialog(latestUpdate);
+            else checkUpdates(true);
+        });
+        updateBanner.setVisibility(View.GONE);
+        parent.addView(updateBanner, margins(ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 0, 0, 0, 12));
+    }
+
+    private void autoCheckUpdates() {
+        long last = prefs.getLong("lastUpdateCheck", 0);
+        if (System.currentTimeMillis() - last < UPDATE_INTERVAL_MS) return;
+        checkUpdates(false);
+    }
+
+    private void checkUpdates(boolean manual) {
+        if (updateCheckRunning) {
+            if (manual) toast("正在检查更新…");
+            return;
+        }
+        updateCheckRunning = true;
+        if (manual && updateValue != null) {
+            updateValue.setText("检查中…");
+            updateValue.setTextColor(MUTED);
+        }
+        UpdateChecker.check(new UpdateChecker.CheckCallback() {
+            @Override public void done(UpdateChecker.Info info) {
+                updateCheckRunning = false;
+                prefs.edit().putLong("lastUpdateCheck", System.currentTimeMillis()).apply();
+                runOnUiThread(() -> handleUpdateInfo(info, manual));
+            }
+
+            @Override public void error(String message) {
+                updateCheckRunning = false;
+                runOnUiThread(() -> {
+                    if (updateValue != null) {
+                        updateValue.setText(manual ? "检查失败" : "—");
+                        updateValue.setTextColor(MUTED);
+                    }
+                    if (manual) toast("检查更新失败：" + message);
+                });
+            }
+        });
+    }
+
+    private void handleUpdateInfo(UpdateChecker.Info info, boolean manual) {
+        if (info.versionCode > localVersionCode) {
+            latestUpdate = info;
+            if (updateBanner != null) {
+                updateBanner.setVisibility(View.VISIBLE);
+                updateBannerText.setText("发现新版本 " + info.versionName + " · 点击查看");
+            }
+            if (updateValue != null) {
+                updateValue.setText("可更新至 " + info.versionName);
+                updateValue.setTextColor(ACCENT);
+            }
+            if (manual) showUpdateDialog(info);
+        } else {
+            latestUpdate = null;
+            if (updateBanner != null) updateBanner.setVisibility(View.GONE);
+            if (updateValue != null) {
+                updateValue.setText("已是最新");
+                updateValue.setTextColor(MUTED);
+            }
+            if (manual) toast("已是最新版本");
+        }
+    }
+
+    private void showUpdateDialog(UpdateChecker.Info info) {
+        if (isFinishing() || isDestroyed()) return;
+        String notes = info.notes == null ? "" : info.notes.trim();
+        if (notes.length() > 700) notes = notes.substring(0, 700) + "…";
+        String msg = (notes.isEmpty() ? "" : notes + "\n\n")
+                + "当前版本 " + localVersionName + " → 新版本 " + info.versionName;
+        new AlertDialog.Builder(this)
+                .setTitle("发现新版本 " + info.versionName)
+                .setMessage(msg)
+                .setPositiveButton("下载更新", (d, w) -> startUpdateDownload(info))
+                .setNegativeButton("稍后", null)
+                .show();
+    }
+
+    private void startUpdateDownload(UpdateChecker.Info info) {
+        LinearLayout box = column();
+        box.setPadding(dp(24), dp(8), dp(24), dp(4));
+        TextView msg = text("准备下载…", 12.5f, INK_SOFT, false);
+        ProgressBar pb = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
+        pb.setMax(100);
+        pb.setProgress(0);
+        pb.setProgressTintList(ColorStateList.valueOf(ACCENT));
+        pb.setProgressBackgroundTintList(ColorStateList.valueOf(LINE));
+        box.addView(msg);
+        box.addView(pb, margins(ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 0, 12, 0, 4));
+        AlertDialog dlg = new AlertDialog.Builder(this)
+                .setTitle("下载更新")
+                .setView(box)
+                .setCancelable(false)
+                .create();
+        dlg.show();
+        File target = UpdateProvider.apkFile(this);
+        UpdateChecker.download(info, target, new UpdateChecker.DownloadCallback() {
+            @Override public void progress(int percent) {
+                runOnUiThread(() -> {
+                    pb.setProgress(percent);
+                    msg.setText("正在下载… " + percent + "%");
+                });
+            }
+
+            @Override public void done(File file) {
+                runOnUiThread(() -> {
+                    dlg.dismiss();
+                    installApk(file);
+                });
+            }
+
+            @Override public void error(String message) {
+                runOnUiThread(() -> {
+                    dlg.dismiss();
+                    toast("下载失败：" + message);
+                });
+            }
+        });
+    }
+
+    private void installApk(File apk) {
+        if (Build.VERSION.SDK_INT >= 26 && !getPackageManager().canRequestPackageInstalls()) {
+            pendingInstall = apk;
+            new AlertDialog.Builder(this)
+                    .setTitle("允许安装更新")
+                    .setMessage("请在系统设置中允许「AI马桶智联」安装应用，然后返回继续。")
+                    .setPositiveButton("去设置", (d, w) -> {
+                        try {
+                            startActivity(new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                                    Uri.parse("package:" + getPackageName())));
+                        } catch (Exception e) {
+                            try {
+                                startActivity(new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES));
+                            } catch (Exception ignored) {}
+                        }
+                    })
+                    .setNegativeButton("取消", null)
+                    .show();
+            return;
+        }
+        pendingInstall = null;
+        Uri uri = UpdateProvider.uri();
+        Intent i = new Intent(Intent.ACTION_VIEW);
+        i.setDataAndType(uri, "application/vnd.android.package-archive");
+        i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK);
+        i.setClipData(ClipData.newRawUri("apk", uri));
+        try {
+            startActivity(i);
+        } catch (Exception e) {
+            toast("无法启动安装器：" + e.getMessage());
+        }
+    }
+
+    @Override protected void onResume() {
+        super.onResume();
+        if (pendingInstall != null && Build.VERSION.SDK_INT >= 26
+                && getPackageManager().canRequestPackageInstalls()) {
+            File f = pendingInstall;
+            pendingInstall = null;
+            installApk(f);
+        }
+    }
+
+    // ---------------------------------------------------------------- ble callbacks
 
     @Override public void onLog(String line) {
         Log.i("TMC", line);
-        runOnUiThread(() -> {
-            String t = String.format(Locale.US, "%tT ", System.currentTimeMillis()) + line;
-            log.append(t).append('\n');
-            if (log.length() > 12000) log.delete(0, log.length() - 12000);
-            if (logText != null) logText.setText(log.toString());
-        });
+        runOnUiThread(() -> appendLog("", line));
+    }
+
+    @Override public void onRaw(boolean outbound, byte[] packet) {
+        Log.i("TMC", (outbound ? "TX " : "RX ") + Protocol.hex(packet));
+        runOnUiThread(() -> appendLog(outbound ? "→ " : "← ", Protocol.hex(packet)));
     }
 
     @Override public void onScanning(boolean s) {
         runOnUiThread(() -> {
             scanning = s;
-            if (s) statusText.setText("扫描中…");
-            else if (!connected) statusText.setText("未连接");
-            scanBtn.setText(s ? "停止扫描" : "扫描设备");
+            updateConnectionUi();
             rebuildDeviceList();
         });
     }
@@ -665,11 +1745,14 @@ public class MainActivity extends Activity implements BleController.Listener {
             if (all || cur.toilet) {
                 TextView nv = rowNameViews.get(item.address);
                 TextView sv = rowSubViews.get(item.address);
+                SignalView sig = rowSignalViews.get(item.address);
                 if (nv != null && sv != null) {
                     String custom = prefs.getString("name:" + cur.address, "");
-                    String name = custom.isEmpty() ? (cur.name == null || cur.name.isEmpty() ? "未知设备" : cur.name) : custom;
-                    nv.setText(name + (cur.toilet ? "  ·  适配" : ""));
-                    sv.setText(cur.address + "   RSSI " + cur.rssi);
+                    String name = custom.isEmpty()
+                            ? (cur.name == null || cur.name.isEmpty() ? "未知设备" : cur.name) : custom;
+                    nv.setText(deviceTitle(name, cur.toilet));
+                    sv.setText(cur.address + "   " + cur.rssi + " dBm");
+                    if (sig != null) sig.setRssi(cur.rssi);
                 } else if (isNew || cur.toilet) {
                     rebuildDeviceList();
                 }
@@ -688,13 +1771,13 @@ public class MainActivity extends Activity implements BleController.Listener {
             String custom = prefs.getString("name:" + address, "");
             connectedName = custom.isEmpty() ? name : custom;
             connectedAddr = address;
-            connText.setText("已连接：" + connectedName + "  [" + address + "]（长按改名）");
-            statusText.setText("已连接，正在同步…");
-            setControlsEnabled(true);
-            deviceBox.setVisibility(View.GONE);
-            showAllSwitch.setVisibility(View.GONE);
-            scanBtn.setEnabled(false);
             prefs.edit().putString("lastAddr", address).apply();
+            setSyncChip("同步中", WARM_SOFT, WARM);
+            selectTab(0);
+            setControlsEnabled(true);
+            updateConnectionUi();
+            updateHero();
+            updateStatusBox();
         });
     }
 
@@ -703,20 +1786,30 @@ public class MainActivity extends Activity implements BleController.Listener {
             connected = false;
             connectedName = "";
             connectedAddr = "";
-            connText.setText("未连接");
-            statusText.setText("未连接");
+            dp.clear();
+            dpText.clear();
+            lastSyncAt = 0;
+            if (poller != null) {
+                ui.removeCallbacks(poller);
+                poller = null;
+            }
+            setSyncChip("未连接", 0xFFEEF2F3, MUTED);
             setControlsEnabled(false);
-            deviceBox.setVisibility(View.VISIBLE);
-            showAllSwitch.setVisibility(View.VISIBLE);
-            scanBtn.setEnabled(true);
-            if (poller != null) { ui.removeCallbacks(poller); poller = null; }
+            updateConnectionUi();
+            refreshAllControls();
+            updateStatusBox();
         });
     }
 
     @Override public void onHandshake(boolean ok) {
         runOnUiThread(() -> {
-            statusText.setText(ok ? "已连接 · 数据同步完成" : "已连接 · 同步失败，可点“重新同步”");
-            if (ok) startPolling();
+            setSyncChip(ok ? "已同步" : "同步失败",
+                    ok ? GREEN_SOFT : DANGER_SOFT, ok ? GREEN : DANGER);
+            if (ok) {
+                lastSyncAt = System.currentTimeMillis();
+                startPolling();
+                updateHero();
+            }
         });
     }
 
@@ -735,18 +1828,9 @@ public class MainActivity extends Activity implements BleController.Listener {
 
     @Override public void onDp(int dpId, Object value) {
         Log.i("TMC", "DP " + dpId + " = " + value);
-        runOnUiThread(() -> applyDp(dpId, value));
-    }
-
-    @Override public void onRaw(boolean outbound, byte[] packet) {
-        Log.i("TMC", (outbound ? "TX " : "RX ") + Protocol.hex(packet));
         runOnUiThread(() -> {
-            if (logText == null) return;
-            String t = String.format(Locale.US, "%tT ", System.currentTimeMillis())
-                    + (outbound ? "→ " : "← ") + Protocol.hex(packet);
-            log.append(t).append('\n');
-            if (log.length() > 12000) log.delete(0, log.length() - 12000);
-            logText.setText(log.toString());
+            lastSyncAt = System.currentTimeMillis();
+            applyDp(dpId, value);
         });
     }
 
@@ -758,12 +1842,12 @@ public class MainActivity extends Activity implements BleController.Listener {
         boolean granted = true;
         for (int r : res) if (r != PackageManager.PERMISSION_GRANTED) granted = false;
         if (!granted) {
-            statusText.setText("缺少蓝牙权限，无法扫描");
+            setHeaderPill("缺少权限", DANGER_SOFT, DANGER, DANGER);
             toast("请授予蓝牙权限");
             return;
         }
         if (!ble.isBluetoothOn()) {
-            statusText.setText("请先打开蓝牙");
+            setHeaderPill("蓝牙未开启", DANGER_SOFT, DANGER, DANGER);
             try {
                 startActivityForResult(new android.content.Intent(
                         android.bluetooth.BluetoothAdapter.ACTION_REQUEST_ENABLE), 11);
@@ -777,17 +1861,55 @@ public class MainActivity extends Activity implements BleController.Listener {
         String last = prefs.getString("lastAddr", "");
         if (prefs.getBoolean("auto", false) && !last.isEmpty()) {
             autoConnectAddr = last;
+            scanHint.setText("正在查找上次的设备…");
             ble.startScan();
-            statusText.setText("正在查找上次的设备…");
         } else {
+            scanHint.setText("正在搜索附近设备…");
             ble.startScan();
         }
     }
 
-    private void toast(String s) { Toast.makeText(this, s, Toast.LENGTH_SHORT).show(); }
+    private void toast(String s) {
+        Toast.makeText(this, s, Toast.LENGTH_SHORT).show();
+    }
 
     @Override protected void onActivityResult(int req, int result, android.content.Intent data) {
         super.onActivityResult(req, result, data);
         if (req == 11 && ble.isBluetoothOn()) autoScanOnStart();
+    }
+
+    // ---------------------------------------------------------------- small holder types
+
+    private static class FuncTile {
+        final View root;
+        final FrameLayout iconBox;
+        final IconView icon;
+        final TextView label;
+
+        FuncTile(View root, FrameLayout iconBox, IconView icon, TextView label) {
+            this.root = root;
+            this.iconBox = iconBox;
+            this.icon = icon;
+            this.label = label;
+        }
+    }
+
+    private static class ToggleTile {
+        final LinearLayout root;
+        final FrameLayout iconBox;
+        final IconView icon;
+        final TextView label;
+        final TextView state;
+        final int dpId;
+
+        ToggleTile(LinearLayout root, FrameLayout iconBox, IconView icon,
+                   TextView label, TextView state, int dpId) {
+            this.root = root;
+            this.iconBox = iconBox;
+            this.icon = icon;
+            this.label = label;
+            this.state = state;
+            this.dpId = dpId;
+        }
     }
 }

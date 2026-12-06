@@ -3,6 +3,7 @@
 
 # Local signing material
 /app/debug.keystore
+/app/ai-toilet.keystore
 
 # Reverse-engineering artifacts (third-party code / device-specific captures)
 /unpacked/

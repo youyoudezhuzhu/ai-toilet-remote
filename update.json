@@ -1,0 +1,7 @@
+{
+  "versionCode": 3,
+  "versionName": "1.2",
+  "apkUrl": "https://github.com/youyoudezhuzhu/ai-toilet-remote/releases/download/v1.2/AI-Toilet-1.2.apk",
+  "sha256": "a5b152806f7d789a40173195b5fc0ec496ff2721aae92846e28b749dd066aa09",
+  "notes": "全新「控制 / 设置 / 日志」三页布局；浅色瓷面主题；清洗水压与位置改为滑杆；固定应用签名；支持应用内检查更新。"
+}

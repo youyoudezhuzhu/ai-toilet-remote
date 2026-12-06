@@ -7,8 +7,16 @@ SDK="C:/work/fusionplay/toolchain/android-sdk"
 BT="$SDK/build-tools/35.0.0"
 JAR="$SDK/platforms/android-36/android.jar"
 JAVA_BIN="/c/work/fusionplay/toolchain/java/bin"
-KEYTOOL="$JAVA_BIN/keytool"
 APKSIGNER_JAR="$BT/lib/apksigner.jar"
+
+# Fixed release key: the same key must be used for every build so the APK can
+# upgrade in place. The keystore is intentionally NOT stored in the public repo.
+KEYSTORE="ai-toilet.keystore"
+if [ ! -f "$KEYSTORE" ]; then
+  echo "ERROR: missing $KEYSTORE." >&2
+  echo "Restore the fixed signing key before building; never generate a new one." >&2
+  exit 1
+fi
 
 mkdir -p build/classes build/dex
 rm -rf build/classes/* build/dex/*
@@ -21,7 +29,7 @@ echo "[2/6] link resources/manifest"
 "$BT/aapt2.exe" link -o build/app-unsigned.apk -I "$JAR" \
   --manifest AndroidManifest.xml \
   --min-sdk-version 26 --target-sdk-version 34 \
-  --version-code 1 --version-name 1.0 \
+  --version-code 3 --version-name 1.2 \
   build/res.zip
 
 echo "[3/6] javac"
@@ -38,12 +46,7 @@ cp build/dex/classes.dex build/classes.dex
 "$BT/zipalign.exe" -f 4 build/app-unsigned.apk build/app-aligned.apk
 
 echo "[6/6] sign"
-if [ ! -f debug.keystore ]; then
-  "$KEYTOOL" -genkeypair -keystore debug.keystore -storepass android -keypass android \
-    -alias androiddebugkey -keyalg RSA -keysize 2048 -validity 10000 \
-    -dname "CN=Android Debug,O=Android,C=US"
-fi
-java -jar "$APKSIGNER_JAR" sign --ks debug.keystore --ks-pass pass:android \
+java -jar "$APKSIGNER_JAR" sign --ks "$KEYSTORE" --ks-pass pass:android \
   --key-pass pass:android --out build/app-debug.apk build/app-aligned.apk
 
 ls -l build/app-debug.apk
