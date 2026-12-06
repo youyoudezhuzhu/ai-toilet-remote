@@ -110,13 +110,20 @@ public class MainActivity extends Activity implements BleController.Listener {
     private View statusDot;
     private LinearLayout statusPill;
 
-    // connection card
+    // device card (connection + status merged into one card)
     private LinearLayout connectedBox, scanBox, deviceBox, showAllRow, scanHintRow;
     private TextView connName, connSub, syncChip, scanBtn, scanHint;
     private Switch showAllSwitch;
+    private View deviceLed;
+    private ToiletView toiletView;
 
-    // hero
+    // live status + readouts
     private TextView heroMode, heroChip, heroWater, heroSeat, heroWind, heroPressure, lastSyncText;
+
+    // local visual state driven by DP28
+    private boolean lidOpen, seatUp, ecoOn, nightOn, lightOn;
+    private long lastLocal28At;
+    private int lastMode28 = -1;
 
     // controls
     private final List<View> controlViews = new ArrayList<>();
@@ -465,9 +472,8 @@ public class MainActivity extends Activity implements BleController.Listener {
     // ---------------------------------------------------------------- control page
 
     private void buildControlPage(LinearLayout content) {
-        buildConnectCard(content);
         buildUpdateBanner(content);
-        buildHero(content);
+        buildDeviceCard(content);
 
         section(content, IconView.TUNE, "功能", "12 项");
         buildFunctionCard(content);
@@ -503,39 +509,97 @@ public class MainActivity extends Activity implements BleController.Listener {
                 new String[]{"自动冲水", "入座润壁", "智能翻盖", "脚部感应"});
     }
 
-    private void buildConnectCard(LinearLayout parent) {
+    private void buildDeviceCard(LinearLayout parent) {
         LinearLayout c = card(parent);
-        scanBox = column();
-        connectedBox = column();
-        c.addView(scanBox);
-        c.addView(connectedBox);
+        c.setPadding(dp(14), dp(14), dp(14), dp(14));
 
+        // ---- device identity + sync state
         LinearLayout head = row();
-        FrameLayout av = new FrameLayout(this);
-        av.setBackground(bg(ACCENT_SOFT, 21));
-        IconView bt = new IconView(this);
-        bt.setIcon(IconView.BLUETOOTH);
-        bt.setTint(ACCENT);
-        av.addView(bt, new FrameLayout.LayoutParams(dp(22), dp(22), Gravity.CENTER));
-        head.addView(av, lp(dp(42), dp(42)));
-        LinearLayout info = column();
-        info.setPadding(dp(12), 0, 0, 0);
-        info.addView(text("连接智能马桶", 15, INK, true));
-        info.addView(text("扫描附近设备，选择 TT 开头的马桶", 10.5f, MUTED, false));
-        head.addView(info, lp(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        scanBox.addView(head);
+        deviceLed = new View(this);
+        deviceLed.setBackground(bg(0xFFB8C4C8, 8));
+        head.addView(deviceLed, lp(dp(8), dp(8)));
 
-        scanBtn = pill("开始扫描", true, false, 13);
+        LinearLayout info = column();
+        info.setPadding(dp(10), 0, dp(8), 0);
+        LinearLayout nameRow = row();
+        connName = text("智能马桶", 15.5f, INK, true);
+        connName.setOnLongClickListener(v -> {
+            if (connected) renameDevice(connectedAddr, connectedName);
+            return true;
+        });
+        nameRow.addView(connName);
+        syncChip = text("未连接", 9.5f, MUTED, true);
+        syncChip.setPadding(dp(8), dp(3), dp(8), dp(3));
+        syncChip.setBackground(bg(0xFFEEF2F3, 8));
+        nameRow.addView(syncChip, margins(ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 8, 0, 0, 0));
+        info.addView(nameRow);
+        connSub = text("扫描附近设备，选择 TT 开头的马桶", 10.5f, MUTED, false);
+        connSub.setPadding(0, dp(3), 0, 0);
+        info.addView(connSub);
+        head.addView(info, lp(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        c.addView(head);
+
+        // ---- live toilet portrait
+        FrameLayout stage = new FrameLayout(this);
+        stage.setBackground(bg(0xFFE3F1EF, 20));
+        c.addView(stage, margins(ViewGroup.LayoutParams.MATCH_PARENT, dp(218), 0, 12, 0, 0));
+        toiletView = new ToiletView(this);
+        toiletView.setMode(ToiletView.OFF);
+        FrameLayout.LayoutParams tlp = new FrameLayout.LayoutParams(dp(204), dp(204), Gravity.CENTER);
+        stage.addView(toiletView, tlp);
+
+        // ---- current function nameplate
+        LinearLayout plate = row();
+        plate.setPadding(dp(4), dp(10), 0, dp(2));
+        LinearLayout plateTexts = column();
+        TextView modeLabel = text("当前功能", 9.5f, MUTED, true);
+        modeLabel.setLetterSpacing(0.06f);
+        plateTexts.addView(modeLabel);
+        heroMode = text("未连接", 26, INK, true);
+        heroMode.setLetterSpacing(-0.02f);
+        plateTexts.addView(heroMode);
+        plate.addView(plateTexts, lp(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        heroChip = text("离线", 10, MUTED, true);
+        heroChip.setPadding(dp(10), dp(4), dp(10), dp(4));
+        heroChip.setBackground(bg(0xFFEEF2F3, 9));
+        plate.addView(heroChip);
+        c.addView(plate);
+
+        // ---- live readouts
+        LinearLayout strip = row();
+        strip.setBackground(bg(0xFFF6FAFB, 14));
+        strip.setPadding(dp(6), dp(10), dp(6), dp(9));
+        heroWater = addReadout(strip, "水温");
+        addReadoutSep(strip);
+        heroSeat = addReadout(strip, "座温");
+        addReadoutSep(strip);
+        heroWind = addReadout(strip, "风温");
+        addReadoutSep(strip);
+        heroPressure = addReadout(strip, "水压");
+        c.addView(strip, margins(ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 0, 8, 0, 0));
+
+        lastSyncText = text("最后同步 —", 9.5f, MUTED, false);
+        lastSyncText.setPadding(dp(4), dp(7), 0, 0);
+        c.addView(lastSyncText);
+
+        // ---- offline: scanning lives in the same card
+        scanBox = column();
+        c.addView(scanBox);
+
+        scanBtn = pill("开始扫描", true, false, 13.5f);
         scanBtn.setOnClickListener(v -> toggleScan());
-        scanBox.addView(scanBtn, margins(ViewGroup.LayoutParams.MATCH_PARENT, dp(44), 0, 14, 0, 0));
+        scanBox.addView(scanBtn, margins(ViewGroup.LayoutParams.MATCH_PARENT, dp(46), 0, 10, 0, 0));
 
         scanHintRow = row();
+        scanHintRow.setPadding(dp(4), 0, 0, 0);
         ProgressBar pb = new ProgressBar(this);
         pb.setIndeterminate(true);
         pb.getIndeterminateDrawable().setTint(ACCENT);
         scanHintRow.addView(pb, lp(dp(14), dp(14)));
         scanHint = text("正在搜索附近设备…", 10.5f, MUTED, false);
-        scanHint.setPadding(dp(6), 0, 0, 0);
+        scanHint.setPadding(dp(7), 0, 0, 0);
         scanHintRow.addView(scanHint);
         scanBox.addView(scanHintRow, margins(ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT, 0, 10, 0, 0));
@@ -545,7 +609,7 @@ public class MainActivity extends Activity implements BleController.Listener {
                 ViewGroup.LayoutParams.WRAP_CONTENT, 0, 8, 0, 0));
 
         showAllRow = row();
-        showAllRow.setPadding(0, dp(8), 0, 0);
+        showAllRow.setPadding(dp(4), dp(6), 0, 0);
         showAllSwitch = new Switch(this);
         showAllSwitch.setText("显示全部蓝牙设备");
         showAllSwitch.setTextSize(11);
@@ -555,118 +619,53 @@ public class MainActivity extends Activity implements BleController.Listener {
         showAllRow.addView(showAllSwitch);
         scanBox.addView(showAllRow);
 
-        LinearLayout top = row();
-        View dot = new View(this);
-        dot.setBackground(bg(GREEN, 10));
-        top.addView(dot, lp(dp(8), dp(8)));
-        LinearLayout info2 = column();
-        info2.setPadding(dp(10), 0, 0, 0);
-        LinearLayout nameRow = row();
-        connName = text("", 15, INK, true);
-        connName.setOnLongClickListener(v -> {
-            if (connected) renameDevice(connectedAddr, connectedName);
-            return true;
-        });
-        nameRow.addView(connName);
-        syncChip = text("同步中", 9.5f, WARM, true);
-        syncChip.setPadding(dp(7), dp(2), dp(7), dp(2));
-        syncChip.setBackground(bg(WARM_SOFT, 8));
-        nameRow.addView(syncChip, margins(ViewGroup.LayoutParams.WRAP_CONTENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT, 8, 0, 0, 0));
-        info2.addView(nameRow);
-        connSub = text("", 10.5f, MUTED, false);
-        connSub.setPadding(0, dp(2), 0, 0);
-        info2.addView(connSub);
-        top.addView(info2, lp(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        connectedBox.addView(top);
+        // ---- connected: maintenance actions in the same card
+        connectedBox = column();
+        c.addView(connectedBox);
 
         LinearLayout actions = row();
+        actions.setPadding(0, dp(2), 0, 0);
         TextView refresh = pill("刷新状态", false, false, 11.5f);
         refresh.setOnClickListener(v -> ble.sendQuery());
         TextView resync = pill("重新同步", false, false, 11.5f);
         resync.setOnClickListener(v -> ble.resync());
         TextView disc = pill("断开", false, true, 11.5f);
         disc.setOnClickListener(v -> ble.disconnect());
-        actions.addView(refresh, margins(0, dp(36), 0, 0, 4, 0));
+        actions.addView(refresh, margins(0, dp(38), 0, 0, 4, 0));
         ((LinearLayout.LayoutParams) refresh.getLayoutParams()).weight = 1f;
-        actions.addView(resync, margins(0, dp(36), 2, 0, 2, 0));
+        actions.addView(resync, margins(0, dp(38), 2, 0, 2, 0));
         ((LinearLayout.LayoutParams) resync.getLayoutParams()).weight = 1f;
-        actions.addView(disc, margins(0, dp(36), 4, 0, 0, 0));
+        actions.addView(disc, margins(0, dp(38), 4, 0, 0, 0));
         ((LinearLayout.LayoutParams) disc.getLayoutParams()).weight = 1f;
         controlViews.add(refresh);
         controlViews.add(resync);
         controlViews.add(disc);
         connectedBox.addView(actions, margins(ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT, 0, 12, 0, 0));
+                ViewGroup.LayoutParams.WRAP_CONTENT, 0, 10, 0, 0));
     }
 
-    private void buildHero(LinearLayout parent) {
-        FrameLayout hero = new FrameLayout(this);
-        GradientDrawable g = new GradientDrawable(GradientDrawable.Orientation.TL_BR,
-                new int[]{0xFF11918C, 0xFF0A5A70});
-        g.setCornerRadius(dp(22));
-        hero.setBackground(g);
-        hero.setElevation(dp(2));
-        parent.addView(hero, margins(ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT, 0, 0, 0, 14));
-
-        IconView art = new IconView(this);
-        art.setIcon(IconView.TOILET);
-        art.setTint(WHITE);
-        art.setAlpha(0.15f);
-        FrameLayout.LayoutParams alp = new FrameLayout.LayoutParams(dp(104), dp(104),
-                Gravity.END | Gravity.TOP);
-        alp.topMargin = dp(6);
-        alp.rightMargin = dp(8);
-        hero.addView(art, alp);
-
-        LinearLayout c = column();
-        c.setPadding(dp(18), dp(16), dp(18), dp(16));
-        hero.addView(c, new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-
-        LinearLayout top = row();
-        TextView label = text("当前状态", 10.5f, 0xB3FFFFFF, true);
-        label.setLetterSpacing(0.06f);
-        top.addView(label);
-        heroChip = text("离线", 10, WHITE, true);
-        heroChip.setPadding(dp(8), dp(3), dp(8), dp(3));
-        heroChip.setBackground(bg(0x2EFFFFFF, 9));
-        top.addView(heroChip, margins(ViewGroup.LayoutParams.WRAP_CONTENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT, 8, 0, 0, 0));
-        top.addView(new View(this), lp(0, 1, 1f));
-        c.addView(top);
-
-        TextView modeLabel = text("当前功能", 10, 0x8CFFFFFF, false);
-        modeLabel.setPadding(0, dp(9), 0, 0);
-        c.addView(modeLabel);
-        heroMode = text("未连接", 30, WHITE, true);
-        heroMode.setLetterSpacing(-0.02f);
-        heroMode.setPadding(0, dp(1), 0, 0);
-        c.addView(heroMode);
-
-        LinearLayout metrics = row();
-        metrics.setPadding(0, dp(15), 0, 0);
-        heroWater = addHeroMetric(metrics, "水温");
-        heroSeat = addHeroMetric(metrics, "座温");
-        heroWind = addHeroMetric(metrics, "风温");
-        heroPressure = addHeroMetric(metrics, "水压");
-        c.addView(metrics);
-
-        lastSyncText = text("最后同步 —", 9.5f, 0x80FFFFFF, false);
-        lastSyncText.setPadding(0, dp(13), 0, 0);
-        c.addView(lastSyncText);
-    }
-
-    private TextView addHeroMetric(LinearLayout row, String label) {
+    private TextView addReadout(LinearLayout strip, String label) {
         LinearLayout col = column();
-        TextView l = text(label, 9.5f, 0x8CFFFFFF, false);
-        TextView v = text("—", 15, WHITE, true);
-        v.setPadding(0, dp(2), 0, 0);
-        col.addView(l);
+        col.setGravity(Gravity.CENTER);
+        TextView v = text("—", 16, INK, true);
+        v.setTypeface(Typeface.create("sans-serif-condensed", Typeface.BOLD));
+        v.setGravity(Gravity.CENTER);
+        TextView l = text(label, 8.5f, MUTED, false);
+        l.setGravity(Gravity.CENTER);
+        l.setLetterSpacing(0.06f);
+        l.setPadding(0, dp(2), 0, 0);
         col.addView(v);
-        row.addView(col, lp(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        col.addView(l);
+        strip.addView(col, lp(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         return v;
+    }
+
+    private void addReadoutSep(LinearLayout strip) {
+        View v = new View(this);
+        v.setBackgroundColor(LINE);
+        LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(dp(1), dp(24));
+        p.topMargin = dp(3);
+        strip.addView(v, p);
     }
 
     private void buildFunctionCard(LinearLayout parent) {
@@ -1189,8 +1188,17 @@ public class MainActivity extends Activity implements BleController.Listener {
             if (settingsName != null) settingsName.setText(connectedName);
             if (addrValue != null) addrValue.setText(connectedAddr);
         } else {
+            connName.setText("智能马桶");
+            connSub.setText("扫描附近设备，选择 TT 开头的马桶");
             if (settingsName != null) settingsName.setText("—");
             if (addrValue != null) addrValue.setText("—");
+        }
+        if (deviceLed != null) {
+            deviceLed.setBackground(bg(connected ? GREEN : scanning ? ACCENT : 0xFFB8C4C8, 8));
+        }
+        if (toiletView != null) {
+            toiletView.setMode(connected ? ToiletView.CONNECTED
+                    : scanning ? ToiletView.SCAN : ToiletView.OFF);
         }
         if (connected) setHeaderPill("已连接", GREEN_SOFT, GREEN, GREEN);
         else if (scanning) setHeaderPill("扫描中", ACCENT_SOFT, ACCENT, ACCENT);
@@ -1341,6 +1349,10 @@ public class MainActivity extends Activity implements BleController.Listener {
         }
         dp.put(dpId, (long) value);
         dpText.remove(dpId);
+        if (dpId == 28) {
+            lastLocal28At = System.currentTimeMillis();
+            toiletAction(value);
+        }
         applyDp(dpId, (long) value);
         ble.sendDp(dpId, value);
         if (dpId == 27) {
@@ -1366,6 +1378,65 @@ public class MainActivity extends Activity implements BleController.Listener {
         send(dpId, cur == 1 ? 0 : 1);
     }
 
+    /** Every function tile drives the portrait: 12 tiles, 12 visual reactions. */
+    private void toiletAction(int mode) {
+        lastMode28 = mode;
+        if (toiletView == null) return;
+        if (mode != 0) toiletView.stopEffects();
+        // bowl actions play with the lid open so the effect is visible
+        if ((mode == 2 || mode == 4 || (mode >= 5 && mode <= 9)) && !lidOpen) {
+            lidOpen = true;
+            toiletView.setLidOpen(true);
+        }
+        switch (mode) {
+            case 0:
+                toiletView.stopEffects();
+                break;
+            case 1: // 翻盖
+                lidOpen = !lidOpen;
+                toiletView.setLidOpen(lidOpen);
+                break;
+            case 2: // 冲水
+                toiletView.playFlush();
+                break;
+            case 3: // 翻圈
+                seatUp = !seatUp;
+                toiletView.setSeatUp(seatUp);
+                break;
+            case 4: // 泡泡卫
+                toiletView.playBubbles();
+                break;
+            case 5: // 烘干
+                toiletView.playDry();
+                break;
+            case 6: // 自洁
+                toiletView.playWash(0);
+                toiletView.playBubbles();
+                break;
+            case 7: // 臀洗
+                toiletView.playWash(0);
+                break;
+            case 8: // 童洗
+                toiletView.playWash(1);
+                break;
+            case 9: // 妇洗
+                toiletView.playWash(2);
+                break;
+            case 10: // 节能
+                ecoOn = !ecoOn;
+                toiletView.setEco(ecoOn);
+                break;
+            case 11: // 夜间
+                nightOn = !nightOn;
+                toiletView.setNight(nightOn);
+                break;
+            case 12: // 照明
+                lightOn = !lightOn;
+                toiletView.setLight(lightOn);
+                break;
+        }
+    }
+
     private void applyDp(int id, Object v) {
         if (v instanceof Long) dp.put(id, (Long) v);
         else dpText.put(id, String.valueOf(v));
@@ -1381,10 +1452,21 @@ public class MainActivity extends Activity implements BleController.Listener {
             case 40: case 41: case 42: case 43: case 44:
                 refreshOption(id);
                 break;
-            case 28:
-                // Function tiles are momentary buttons: the hero card shows the
-                // running function, so nothing is kept selected in the grid.
+            case 28: {
+                // Function tiles are momentary buttons. The device echo only
+                // drives the portrait for functions we did not just trigger.
+                int m = (int) (long) (Long) v;
+                long now = System.currentTimeMillis();
+                if (m != lastMode28 && now - lastLocal28At > 1200) {
+                    if (m == 0) {
+                        if (toiletView != null) toiletView.stopEffects();
+                    } else if (m >= 2 && m <= 9) {
+                        toiletAction(m);
+                    }
+                    lastMode28 = m;
+                }
                 break;
+            }
             case 29: case 30:
                 refreshSlider(id);
                 break;
@@ -1446,7 +1528,7 @@ public class MainActivity extends Activity implements BleController.Listener {
         if (heroMode == null) return;
         if (!connected) {
             heroMode.setText("未连接");
-            setHeroChip("离线", 0x2EFFFFFF, WHITE);
+            setHeroChip("离线", 0xFFEEF2F3, MUTED);
             heroWater.setText("—");
             heroSeat.setText("—");
             heroWind.setText("—");
@@ -1457,13 +1539,13 @@ public class MainActivity extends Activity implements BleController.Listener {
         Long mode = dp.get(28);
         if (mode == null) {
             heroMode.setText("同步中…");
-            setHeroChip("等待数据", 0x2EFFFFFF, WHITE);
+            setHeroChip("等待数据", WARM_SOFT, WARM);
         } else if (mode == 0) {
             heroMode.setText("待机");
-            setHeroChip("待机", 0x33FFFFFF, WHITE);
+            setHeroChip("待机", 0xFFEEF2F3, INK_SOFT);
         } else {
             heroMode.setText(friendly(28, mode));
-            setHeroChip("运行中", 0x4DFFFFFF, WHITE);
+            setHeroChip("运行中", ACCENT, WHITE);
         }
         heroWater.setText(dpValue(24, 0));
         heroSeat.setText(dpValue(25, 0));
@@ -1810,6 +1892,16 @@ public class MainActivity extends Activity implements BleController.Listener {
             dp.clear();
             dpText.clear();
             lastSyncAt = 0;
+            lastMode28 = -1;
+            lidOpen = seatUp = ecoOn = nightOn = lightOn = false;
+            if (toiletView != null) {
+                toiletView.stopEffects();
+                toiletView.setLidOpen(false);
+                toiletView.setSeatUp(false);
+                toiletView.setEco(false);
+                toiletView.setNight(false);
+                toiletView.setLight(false);
+            }
             if (poller != null) {
                 ui.removeCallbacks(poller);
                 poller = null;
