@@ -417,7 +417,7 @@ public class MainActivity extends Activity implements BleController.Listener {
                 || configuration.screenWidthDp >= 700;
         controlPage.setOrientation(sideBySide ? LinearLayout.HORIZONTAL : LinearLayout.VERTICAL);
         boolean compact = configuration.screenHeightDp < (sideBySide ? 420 : 620);
-        int portraitHeight = compact ? 124 : 166;
+        int portraitHeight = compact ? 112 : 140;
         portraitRow.getLayoutParams().height = dp(portraitHeight);
 
         LinearLayout.LayoutParams cardParams = margins(
@@ -557,7 +557,7 @@ public class MainActivity extends Activity implements BleController.Listener {
                 new int[]{PANEL, 0xFF294538});
         panel.setCornerRadius(dp(22));
         deviceCard.setBackground(panel);
-        deviceCard.setPadding(dp(14), dp(12), dp(14), dp(10));
+        deviceCard.setPadding(dp(14), dp(10), dp(14), dp(8));
         parent.addView(deviceCard);
 
         LinearLayout head = row();
@@ -578,7 +578,7 @@ public class MainActivity extends Activity implements BleController.Listener {
         deviceCard.addView(head);
 
         portraitRow = row();
-        deviceCard.addView(portraitRow, lp(ViewGroup.LayoutParams.MATCH_PARENT, dp(166)));
+        deviceCard.addView(portraitRow, lp(ViewGroup.LayoutParams.MATCH_PARENT, dp(140)));
         LinearLayout operation = column();
         operation.setGravity(Gravity.CENTER_VERTICAL);
         portraitRow.addView(operation, lp(0, ViewGroup.LayoutParams.MATCH_PARENT, 0.82f));

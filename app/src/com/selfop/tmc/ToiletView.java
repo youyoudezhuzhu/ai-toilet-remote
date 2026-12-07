@@ -32,6 +32,24 @@ public class ToiletView extends View {
     private static final float HINGE_X = 72f;
     private static final float HINGE_Y = 126f;
     private static final float AXLE_HEIGHT = 3f;
+    // Stage mapping: the design-space point (STAGE_CX, STAGE_CY) sits at the
+    // view centre and the box holds the lid-open pose plus the light pool.
+    private static final float STAGE_CX = 112f;
+    private static final float STAGE_CY = 136f;
+    private static final float STAGE_W = 210f;
+    private static final float STAGE_H = 264f;
+    // The light pool is centred on the closed silhouette (x 46..179, y 109..204)
+    // so the toilet sits in the middle of the glow instead of its lower edge.
+    // The gradient fades out well before its radius, so the disc can reach past
+    // the stage edge without showing a cut.
+    private static final float GLOW_X = 112f;
+    private static final float GLOW_Y = 156.5f;
+    private static final float GLOW_R = 118f;
+    // Floor ripple around the pedestal, centred on the base's visual middle.
+    private static final float RING_L = 22f;
+    private static final float RING_T = 167.5f;
+    private static final float RING_R = 188f;
+    private static final float RING_B = 206.5f;
     private static final float BOWL_X = HINGE_X + DEPTH_X * 61f;
     private static final float BOWL_Y = HINGE_Y + DEPTH_Y * 61f + 2f;
     private static final float BOWL_TILT = (float) Math.toDegrees(Math.atan2(DEPTH_Y, DEPTH_X));
@@ -57,8 +75,9 @@ public class ToiletView extends View {
     private final Path lidInset = new Path();
     private final Path projected = new Path();
 
-    private final Shader backdrop = new RadialGradient(110, 116, 108,
-            0x845C9B8E, 0x005C9B8E, Shader.TileMode.CLAMP);
+    private final Shader backdrop = new RadialGradient(0, 0, GLOW_R,
+            new int[]{0x845C9B8E, 0x445C9B8E, 0x005C9B8E},
+            new float[]{0f, 0.52f, 0.82f}, Shader.TileMode.CLAMP);
     private final Shader shadow = new RadialGradient(0, 0, 1f,
             new int[]{0xB108181A, 0x73102022, 0x00102022},
             new float[]{0f, 0.55f, 1f}, Shader.TileMode.CLAMP);
@@ -257,9 +276,9 @@ public class ToiletView extends View {
             updateHinges();
         }
         float progress = action < 0 ? 0f : (float) (now - actionStart) / ACTION_DURATION_MS[action];
-        float scale = Math.min(w / 212f, h / 221f);
+        float scale = Math.min(w / STAGE_W, h / STAGE_H);
         cv.save();
-        cv.translate(w / 2f - 108f * scale, h / 2f - 104f * scale);
+        cv.translate(w / 2f - STAGE_CX * scale, h / 2f - STAGE_CY * scale);
         cv.scale(scale, scale);
 
         boolean live = connectionState == CONNECTED;
@@ -285,7 +304,10 @@ public class ToiletView extends View {
     private void drawStage(Canvas cv, boolean scanning, float phase) {
         fill.setAlpha(255);
         fill.setShader(backdrop);
-        cv.drawCircle(110, 116, 108, fill);
+        cv.save();
+        cv.translate(GLOW_X, GLOW_Y);
+        cv.drawCircle(0, 0, GLOW_R, fill);
+        cv.restore();
         fill.setShader(null);
 
         fill.setShader(shadow);
@@ -297,9 +319,13 @@ public class ToiletView extends View {
         fill.setShader(null);
 
         if (scanning) {
+            oval.set(RING_L, RING_T, RING_R, RING_B);
+            // Faint full ring so the sweep reads as a circle around the pedestal.
+            line.setColor(0x59B6E479);
+            line.setStrokeWidth(1.4f);
+            cv.drawOval(oval, line);
             line.setColor(ACCENT);
             line.setStrokeWidth(2.8f);
-            oval.set(24, 161, 190, 200);
             cv.drawArc(oval, phase * 360f, 72f, false, line);
         }
     }
@@ -460,7 +486,8 @@ public class ToiletView extends View {
             fx.setStyle(Paint.Style.STROKE);
             fx.setStrokeWidth(3f);
             fx.setColor((int) (220 * (1f - progress)) << 24 | 0xFFB4AA);
-            oval.set(24 - 6 * progress, 161 - 3 * progress, 190 + 6 * progress, 200 + 3 * progress);
+            oval.set(RING_L - 6 * progress, RING_T - 3 * progress,
+                    RING_R + 6 * progress, RING_B + 3 * progress);
             cv.drawOval(oval, fx);
         }
 
