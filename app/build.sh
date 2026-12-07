@@ -29,7 +29,7 @@ echo "[2/6] link resources/manifest"
 "$BT/aapt2.exe" link -o build/app-unsigned.apk -I "$JAR" \
   --manifest AndroidManifest.xml \
   --min-sdk-version 26 --target-sdk-version 34 \
-  --version-code 4 --version-name 1.3 \
+  --version-code 5 --version-name 1.4 \
   build/res.zip
 
 echo "[3/6] javac"

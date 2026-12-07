@@ -3,7 +3,8 @@ package com.selfop.tmc;
 import android.animation.ValueAnimator;
 import android.content.Context;
 import android.graphics.Canvas;
-import android.graphics.DashPathEffect;
+import android.graphics.LinearGradient;
+import android.graphics.Matrix;
 import android.graphics.Paint;
 import android.graphics.Path;
 import android.graphics.RadialGradient;
@@ -12,363 +13,434 @@ import android.graphics.Shader;
 import android.os.SystemClock;
 import android.view.View;
 import android.view.animation.DecelerateInterpolator;
-import android.view.animation.LinearInterpolator;
 
-/**
- * Flat side-view toilet used by the merged device card. It reflects both the
- * connection (muted offline, dashed scan ring, live water) and the running
- * function: lid opens for 翻盖, seat rises for 翻圈, the bowl swirls for 冲水,
- * bubbles rise for 泡泡卫, warm air drifts for 烘干, jets spray for the three
- * washes, leaves float for 节能, a cool glow for 夜间 and a warm pool for 照明.
- */
+/** Draws the toilet and plays previews of locally issued commands. */
 public class ToiletView extends View {
 
     public static final int OFF = 0;
     public static final int SCAN = 1;
     public static final int CONNECTED = 2;
 
-    private static final int CERAMIC = 0xFFFFFFFF;
-    private static final int OUTLINE = 0xFF9CBDB9;
-    private static final int OUTLINE_SOFT = 0xFFC2D7D4;
-    private static final int WATER_LIVE = 0xFF7FD3CB;
-    private static final int WATER_LIVE_DEEP = 0xFF49B5AE;
-    private static final int WATER_OFF = 0xFFC6DAD8;
-    private static final int ACCENT = 0xFF0E8C8C;
+    private static final double CAMERA_YAW = Math.toRadians(18);
+    private static final double CAMERA_ELEVATION = Math.toRadians(19);
+    private static final float DEPTH_X = (float) Math.cos(CAMERA_YAW);
+    private static final float WIDTH_X = (float) Math.sin(CAMERA_YAW);
+    private static final float DEPTH_Y = WIDTH_X * (float) Math.sin(CAMERA_ELEVATION);
+    private static final float WIDTH_Y = -DEPTH_X * (float) Math.sin(CAMERA_ELEVATION);
+    private static final float HEIGHT_Y = -(float) Math.cos(CAMERA_ELEVATION);
+    private static final float HINGE_X = 64f;
+    private static final float HINGE_Y = 128f;
+    private static final float BOWL_X = 124f;
+    private static final float BOWL_Y = 140f;
+    private static final float BOWL_TILT = 6f;
+    private static final int WATER_HIGHLIGHT = 0xFF92EBD8;
+    private static final int ACCENT = 0xFFB6E479;
+    private static final long HINGE_MS = 480;
+    private static final int[] ACTION_DURATION_MS =
+            {760, 650, 2400, 650, 3200, 2800, 2600, 2200, 2200, 2200, 3000, 3000, 3000};
 
     private final Paint fill = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint line = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint fx = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Path path = new Path();
     private final RectF oval = new RectF();
+    private final Matrix projection = new Matrix();
+    private final float[] plane = new float[9];
+    private final Path body = new Path();
+    private final Path bodySeam = new Path();
+    private final Path deck = new Path();
+    private final Path basin = new Path();
+    private final Path seat = new Path();
+    private final Path lid = new Path();
+    private final Path projected = new Path();
 
-    private int mode = OFF;
-    private float phase;
+    private final Shader backdrop = new RadialGradient(110, 116, 108,
+            0x845C9B8E, 0x005C9B8E, Shader.TileMode.CLAMP);
+    private final Shader shadow = new RadialGradient(0, 0, 1f,
+            new int[]{0xB108181A, 0x73102022, 0x00102022},
+            new float[]{0f, 0.55f, 1f}, Shader.TileMode.CLAMP);
+    private final Shader porcelain = new LinearGradient(49, 143, 139, 192,
+            new int[]{0xFFF9FFFF, 0xFFD9E8EA, 0xFF9BB6BE, 0xFF7896A1},
+            new float[]{0f, 0.52f, 0.84f, 1f}, Shader.TileMode.CLAMP);
+    private final Shader enamel = new LinearGradient(66, 117, 165, 151,
+            new int[]{0xFFF6FAF8, 0xFFFFFFFF, 0xFFD4E4E7},
+            new float[]{0f, 0.61f, 1f}, Shader.TileMode.CLAMP);
+    private final Shader recess = new LinearGradient(118, 126, 125, 146,
+            new int[]{0xFF3A565E, 0xFF89A9AE, 0xFFD0E7E5},
+            new float[]{0f, 0.69f, 1f}, Shader.TileMode.CLAMP);
+    private final Shader water = new LinearGradient(111, 136, 139, 147,
+            0xFF267A77, 0xFF75C6B7, Shader.TileMode.CLAMP);
+    private final Shader cover = new LinearGradient(60, 32, 164, 140,
+            new int[]{0xFFD5E6E9, 0xFFFCFFFF, 0xFFBFD7DC},
+            new float[]{0f, 0.57f, 1f}, Shader.TileMode.CLAMP);
+
+    private int connectionState = OFF;
+    private int action = -1;
+    private long actionStart;
     private float lidAngle;
     private float seatAngle;
     private boolean lidOpen;
     private boolean seatUp;
-    private boolean ecoOn;
-    private boolean nightOn;
-    private boolean lightOn;
-    private ValueAnimator ticker;
-    private ValueAnimator lidAnim;
-    private ValueAnimator seatAnim;
-    private long flushAt, bubbleAt, dryAt, washAt;
-    private int washKind;
+    private ValueAnimator hinges;
 
     public ToiletView(Context c) {
         super(c);
         line.setStyle(Paint.Style.STROKE);
         line.setStrokeCap(Paint.Cap.ROUND);
         line.setStrokeJoin(Paint.Join.ROUND);
-        line.setStrokeWidth(2.4f);
         fx.setStyle(Paint.Style.STROKE);
         fx.setStrokeCap(Paint.Cap.ROUND);
         fx.setStrokeJoin(Paint.Join.ROUND);
+        buildModelPaths();
     }
 
-    public void setMode(int m) {
-        if (mode == m) return;
-        mode = m;
+    private void buildModelPaths() {
+        body.moveTo(47, 125);
+        body.cubicTo(58, 116, 91, 115, 116, 119);
+        body.cubicTo(142, 120, 168, 124, 176, 134);
+        body.cubicTo(187, 145, 176, 155, 155, 160);
+        body.cubicTo(139, 164, 128, 167, 122, 178);
+        body.cubicTo(120, 184, 120, 191, 111, 193);
+        body.cubicTo(95, 196, 66, 196, 53, 191);
+        body.cubicTo(45, 188, 41, 183, 42, 173);
+        body.lineTo(42, 146);
+        body.cubicTo(42, 136, 43, 130, 47, 125);
+        body.close();
+
+        bodySeam.moveTo(43, 174);
+        bodySeam.cubicTo(54, 183, 85, 187, 107, 184);
+        bodySeam.cubicTo(113, 183, 118, 181, 122, 178);
+
+        // The deck and the two hinged pieces share a plan view in depth and width.
+        deck.moveTo(-18, 0);
+        deck.cubicTo(-18, -31, -8, -43, 14, -44);
+        deck.cubicTo(45, -48, 79, -46, 101, -31);
+        deck.cubicTo(126, -16, 126, 16, 101, 31);
+        deck.cubicTo(79, 46, 45, 48, 14, 44);
+        deck.cubicTo(-8, 43, -18, 31, -18, 0);
+        deck.close();
+
+        basin.moveTo(14, 0);
+        basin.cubicTo(14, -21, 24, -34, 47, -35);
+        basin.cubicTo(74, -37, 100, -23, 102, -4);
+        basin.cubicTo(107, 16, 85, 34, 58, 35);
+        basin.cubicTo(32, 38, 14, 25, 14, 0);
+        basin.close();
+
+        lid.moveTo(0, 0);
+        lid.cubicTo(0, -26, 10, -36, 30, -38);
+        lid.cubicTo(63, -42, 96, -38, 109, -21);
+        lid.cubicTo(119, -9, 119, 9, 109, 21);
+        lid.cubicTo(96, 38, 63, 42, 30, 38);
+        lid.cubicTo(10, 36, 0, 26, 0, 0);
+        lid.close();
+
+        seat.addPath(lid);
+        seat.addPath(basin);
+        seat.setFillType(Path.FillType.EVEN_ODD);
+    }
+
+    public void setConnectionState(int state) {
+        if (connectionState == state) return;
+        connectionState = state;
         invalidate();
     }
 
-    public void setLidOpen(boolean open) {
-        lidOpen = open;
-        lidAnim = animate(lidAnim, lidAngle, open ? -96f : 0f, v -> lidAngle = v);
+    public long playAction(int next) {
+        action = next;
+        actionStart = SystemClock.uptimeMillis();
+
+        if (next == 1) {
+            lidOpen = !lidOpen;
+            if (!lidOpen) seatUp = false;
+        } else if (next == 3) {
+            seatUp = !seatUp;
+            if (seatUp) lidOpen = true;
+        }
+        updateHinges();
+        invalidate();
+        return ACTION_DURATION_MS[next];
     }
 
-    public void setSeatUp(boolean up) {
-        seatUp = up;
-        seatAnim = animate(seatAnim, seatAngle, up ? -90f : 0f, v -> seatAngle = v);
-    }
-
-    public boolean isLidOpen() { return lidOpen; }
-    public boolean isSeatUp() { return seatUp; }
-
-    public void setEco(boolean on) { ecoOn = on; invalidate(); }
-    public void setNight(boolean on) { nightOn = on; invalidate(); }
-    public void setLight(boolean on) { lightOn = on; invalidate(); }
-
-    public void playFlush() { flushAt = SystemClock.uptimeMillis(); }
-    public void playBubbles() { bubbleAt = SystemClock.uptimeMillis(); }
-    public void playDry() { dryAt = SystemClock.uptimeMillis(); }
-
-    public void playWash(int kind) {
-        washKind = kind;
-        washAt = SystemClock.uptimeMillis();
-    }
-
-    public void stopEffects() {
-        flushAt = bubbleAt = dryAt = washAt = 0;
+    public void resetActions() {
+        action = -1;
+        lidOpen = seatUp = false;
+        snapHinges();
         invalidate();
     }
 
-    private interface FloatSink { void set(float v); }
+    private boolean showsBowl() {
+        return action == 2 || (action >= 4 && action <= 9);
+    }
 
-    private ValueAnimator animate(ValueAnimator old, float from, float to, FloatSink sink) {
-        if (old != null) old.cancel();
-        ValueAnimator a = ValueAnimator.ofFloat(from, to);
-        a.setDuration(480);
-        a.setInterpolator(new DecelerateInterpolator(2f));
-        a.addUpdateListener(v -> {
-            sink.set((float) v.getAnimatedValue());
+    private float targetLidAngle() {
+        return lidOpen || showsBowl() ? -105f : 0f;
+    }
+
+    private float targetSeatAngle() {
+        return seatUp && !showsBowl() ? -78f : 0f;
+    }
+
+    private void updateHinges() {
+        if (hinges != null) hinges.cancel();
+        float fromLid = lidAngle;
+        float fromSeat = seatAngle;
+        float toLid = targetLidAngle();
+        float toSeat = targetSeatAngle();
+        if (fromLid == toLid && fromSeat == toSeat) return;
+
+        hinges = ValueAnimator.ofFloat(0f, 1f);
+        hinges.setDuration(HINGE_MS);
+        hinges.setInterpolator(new DecelerateInterpolator(2f));
+        hinges.addUpdateListener(animator -> {
+            float fraction = (float) animator.getAnimatedValue();
+            lidAngle = fromLid + (toLid - fromLid) * fraction;
+            seatAngle = fromSeat + (toSeat - fromSeat) * fraction;
             invalidate();
         });
-        a.start();
-        return a;
+        hinges.start();
     }
 
-    @Override protected void onAttachedToWindow() {
-        super.onAttachedToWindow();
-        if (ticker == null) {
-            ticker = ValueAnimator.ofFloat(0f, 1f);
-            ticker.setDuration(3000);
-            ticker.setRepeatCount(ValueAnimator.INFINITE);
-            ticker.setInterpolator(new LinearInterpolator());
-            ticker.addUpdateListener(a -> {
-                phase = (float) a.getAnimatedValue();
-                if (mode != OFF || effectsRunning()) invalidate();
-            });
-            ticker.start();
-        }
+    private void snapHinges() {
+        if (hinges != null) hinges.cancel();
+        lidAngle = targetLidAngle();
+        seatAngle = targetSeatAngle();
     }
 
     @Override protected void onDetachedFromWindow() {
-        if (ticker != null) { ticker.cancel(); ticker = null; }
-        if (lidAnim != null) lidAnim.cancel();
-        if (seatAnim != null) seatAnim.cancel();
+        snapHinges();
         super.onDetachedFromWindow();
     }
 
     @Override protected void onDraw(Canvas cv) {
         float w = getWidth(), h = getHeight();
         if (w <= 0 || h <= 0) return;
-        float s = Math.min(w / 260f, h / 240f);
-        cv.save();
-        cv.translate((w - 260f * s) / 2f, (h - 240f * s) / 2f);
-        cv.scale(s, s);
-
-        boolean live = mode == CONNECTED;
-        boolean scan = mode == SCAN;
         long now = SystemClock.uptimeMillis();
-
-        drawShadow(cv);
-        drawTank(cv, live);
-        drawBase(cv);
-        drawBowl(cv);
-        drawLid(cv);
-        drawSeat(cv);
-        if (waterVisible()) drawWater(cv, live, now);
-        drawAmbient(cv, live);
-        drawEffects(cv, live, now);
-        if (scan) drawScanRing(cv);
-
-        cv.restore();
-    }
-
-    private boolean waterVisible() {
-        return lidOpen || lidAngle < -24f;
-    }
-
-    private void drawShadow(Canvas cv) {
-        fill.setColor(0x140E4A4A);
-        oval.set(56, 216, 240, 238);
-        cv.drawOval(oval, fill);
-    }
-
-    private void drawTank(Canvas cv, boolean live) {
-        fill.setColor(CERAMIC);
-        oval.set(66, 82, 140, 190);
-        cv.drawRoundRect(oval, 12, 12, fill);
-        line.setColor(OUTLINE);
-        line.setStrokeWidth(2.4f);
-        cv.drawRoundRect(oval, 12, 12, line);
-
-        // tank lid
-        fill.setColor(0xFFF3FAF8);
-        oval.set(60, 62, 146, 88);
-        cv.drawRoundRect(oval, 8, 8, fill);
-        line.setColor(OUTLINE);
-        cv.drawRoundRect(oval, 8, 8, line);
-
-        // flush plate
-        fill.setColor(live ? ACCENT : 0xFFB3C8C6);
-        oval.set(92, 68, 118, 79);
-        cv.drawRoundRect(oval, 5f, 5f, fill);
-
-        // seam below the lid
-        line.setColor(OUTLINE_SOFT);
-        line.setStrokeWidth(1.8f);
-        cv.drawLine(76, 96, 132, 96, line);
-    }
-
-    private void drawBase(Canvas cv) {
-        path.reset();
-        path.moveTo(130, 176);
-        path.lineTo(202, 176);
-        path.cubicTo(208, 192, 214, 212, 216, 222);
-        path.cubicTo(217, 229, 200, 232, 168, 232);
-        path.lineTo(126, 232);
-        path.cubicTo(100, 232, 94, 228, 96, 222);
-        path.cubicTo(104, 204, 118, 190, 130, 176);
-        path.close();
-        fill.setColor(0xFFF4F9F8);
-        cv.drawPath(path, fill);
-        line.setColor(OUTLINE);
-        line.setStrokeWidth(2.4f);
-        cv.drawPath(path, line);
-    }
-
-    private void drawBowl(Canvas cv) {
-        path.reset();
-        path.moveTo(114, 152);
-        path.cubicTo(114, 140, 122, 134, 134, 134);
-        path.lineTo(200, 134);
-        path.cubicTo(212, 134, 218, 140, 218, 152);
-        path.lineTo(218, 162);
-        path.cubicTo(218, 182, 198, 196, 166, 196);
-        path.cubicTo(136, 196, 116, 184, 114, 166);
-        path.close();
-        fill.setColor(CERAMIC);
-        cv.drawPath(path, fill);
-        line.setColor(OUTLINE);
-        line.setStrokeWidth(2.4f);
-        cv.drawPath(path, line);
-
-        // front contour: the bowl's mouth
-        line.setColor(OUTLINE_SOFT);
-        line.setStrokeWidth(1.8f);
-        cv.drawArc(new RectF(118, 140, 214, 198), 200, 130, false, line);
-    }
-
-    private void drawWater(Canvas cv, boolean live, long now) {
-        fill.setColor(live ? WATER_LIVE : WATER_OFF);
-        oval.set(136, 152, 210, 172);
-        cv.drawOval(oval, fill);
-        fill.setColor(live ? WATER_LIVE_DEEP : 0xFFBCD3D1);
-        oval.set(148, 159, 202, 171);
-        cv.drawOval(oval, fill);
-        if (live) {
-            fill.setColor(0x99FFFFFF);
-            oval.set(154 + 4 * (float) Math.sin(phase * Math.PI * 2), 157, 178, 163);
-            cv.drawOval(oval, fill);
+        if (action >= 0 && now - actionStart >= ACTION_DURATION_MS[action]) {
+            action = -1;
+            updateHinges();
         }
+        float progress = action < 0 ? 0f : (float) (now - actionStart) / ACTION_DURATION_MS[action];
+        float scale = Math.min(w / 212f, h / 211f);
+        cv.save();
+        cv.translate(w / 2f - 108f * scale, h / 2f - 102f * scale);
+        cv.scale(scale, scale);
+
+        boolean live = connectionState == CONNECTED;
+        boolean scan = connectionState == SCAN;
+        float phase = (now % 2400) / 2400f;
+
+        drawStage(cv, scan, phase);
+        if (live) drawAmbient(cv, progress);
+        drawCeramic(cv, live);
+        if (lidAngle < -88f) {
+            drawLid(cv);
+            drawSeat(cv);
+        } else {
+            drawSeat(cv);
+            drawLid(cv);
+        }
+        if (live) drawEffects(cv, progress);
+        cv.restore();
+
+        if (scan || (live && action >= 0)) postInvalidateOnAnimation();
+    }
+
+    private void drawStage(Canvas cv, boolean scanning, float phase) {
+        fill.setAlpha(255);
+        fill.setShader(backdrop);
+        cv.drawCircle(110, 116, 108, fill);
+        fill.setShader(null);
+
+        fill.setShader(shadow);
+        cv.save();
+        cv.translate(107, 187);
+        cv.scale(88, 16);
+        cv.drawCircle(0, 0, 1f, fill);
+        cv.restore();
+        fill.setShader(null);
+
+        if (scanning) {
+            line.setColor(ACCENT);
+            line.setStrokeWidth(2.8f);
+            oval.set(24, 161, 190, 200);
+            cv.drawArc(oval, phase * 360f, 72f, false, line);
+        }
+    }
+
+    private void drawCeramic(Canvas cv, boolean live) {
+        fill.setAlpha(255);
+        fill.setShader(porcelain);
+        cv.drawPath(body, fill);
+        fill.setShader(null);
+
+        line.setColor(0x6EF2FFFF);
+        line.setStrokeWidth(1.3f);
+        cv.drawPath(bodySeam, line);
+
+        project(deck, 0f, 0f, -4f, 0f);
+        fill.setColor(0xFF7C9FA6);
+        cv.drawPath(projected, fill);
+        project(deck, 0f, 0f, 0f, 0f);
+        fill.setShader(enamel);
+        cv.drawPath(projected, fill);
+        fill.setShader(null);
+        line.setColor(0xC4FFFFFF);
+        line.setStrokeWidth(1.4f);
+        cv.drawPath(projected, line);
+
+        project(basin, 0f, 0f, 0f, 0f);
+        fill.setShader(recess);
+        cv.drawPath(projected, fill);
+        fill.setShader(null);
+
+        cv.save();
+        cv.clipPath(projected);
+        oval.set(BOWL_X - 29f, BOWL_Y - 3f, BOWL_X + 29f, BOWL_Y + 9f);
+        cv.rotate(BOWL_TILT, BOWL_X, BOWL_Y);
+        if (live) fill.setShader(water);
+        else fill.setColor(0xFFABCACB);
+        cv.drawOval(oval, fill);
+        fill.setShader(null);
+        line.setColor(0x83EFFDF9);
+        line.setStrokeWidth(1.35f);
+        cv.drawArc(oval, 182, 103, false, line);
+        cv.restore();
+
+        line.setColor(live ? 0xFF85D9B6 : 0xFF799A9B);
+        line.setStrokeWidth(2.8f);
+        cv.drawLine(55, 129, 63, 127, line);
     }
 
     private void drawLid(Canvas cv) {
-        cv.save();
-        cv.rotate(lidAngle, 116, 133);
-        fill.setColor(lidOpen ? 0xFFE9F3F1 : 0xFFF8FCFB);
-        oval.set(116, 124, 208, 137);
-        cv.drawRoundRect(oval, 7, 7, fill);
-        line.setColor(OUTLINE);
-        line.setStrokeWidth(2.2f);
-        cv.drawRoundRect(oval, 7, 7, line);
-        line.setColor(OUTLINE_SOFT);
-        line.setStrokeWidth(1.6f);
-        cv.drawLine(190, 130.5f, 200, 130.5f, line);
-        cv.restore();
+        drawHingedPart(cv, lid, lidAngle, -1.5f, 5f, 3f, cover, 0xFFA3BEC7);
     }
 
     private void drawSeat(Canvas cv) {
-        cv.save();
-        cv.rotate(seatAngle, 114, 141);
-        fill.setColor(0xFFE6F2F0);
-        oval.set(114, 139, 204, 147);
-        cv.drawRoundRect(oval, 5, 5, fill);
-        line.setColor(OUTLINE);
-        line.setStrokeWidth(2f);
-        cv.drawRoundRect(oval, 5, 5, line);
-        cv.restore();
-
-        // hinge
-        fill.setColor(0xFFD6E8E4);
-        oval.set(112, 132, 128, 152);
-        cv.drawRoundRect(oval, 5, 5, fill);
-        line.setColor(OUTLINE);
-        line.setStrokeWidth(1.6f);
-        cv.drawRoundRect(oval, 5, 5, line);
+        drawHingedPart(cv, seat, seatAngle, 1f, 1.5f, 3f, enamel, 0xFFA2BCC6);
     }
 
-    /** Persistent function states: 节能, 夜间 and 照明. */
-    private void drawAmbient(Canvas cv, boolean live) {
-        if (!live) return;
+    private void drawHingedPart(Canvas cv, Path part, float angle, float hingeDepth,
+                                float hingeHeight, float thickness, Shader glaze, int edgeColor) {
+        // Sample the edge between faces in the rotating part's own coordinates.
+        fill.setColor(edgeColor);
+        for (float offset = 0; offset < thickness; offset += 1f) {
+            project(part, angle, hingeDepth, hingeHeight, offset);
+            cv.drawPath(projected, fill);
+        }
+        project(part, angle, hingeDepth, hingeHeight, thickness);
+        fill.setShader(glaze);
+        cv.drawPath(projected, fill);
+        fill.setShader(null);
+        line.setColor(0xC2FFFFFF);
+        line.setStrokeWidth(1.1f);
+        cv.drawPath(projected, line);
+    }
 
-        if (ecoOn) {
+    private void project(Path part, float angle, float hingeDepth, float hingeHeight, float offset) {
+        double radians = Math.toRadians(angle);
+        float cosine = (float) Math.cos(radians);
+        float sine = (float) Math.sin(radians);
+        float depth = hingeDepth + sine * offset;
+        float height = hingeHeight + cosine * offset;
+
+        // Rotate rigidly around the width axis, then apply the fixed orthographic camera.
+        plane[Matrix.MSCALE_X] = DEPTH_X * cosine;
+        plane[Matrix.MSKEW_X] = WIDTH_X;
+        plane[Matrix.MTRANS_X] = HINGE_X + DEPTH_X * depth;
+        plane[Matrix.MSKEW_Y] = DEPTH_Y * cosine - HEIGHT_Y * sine;
+        plane[Matrix.MSCALE_Y] = WIDTH_Y;
+        plane[Matrix.MTRANS_Y] = HINGE_Y + DEPTH_Y * depth + HEIGHT_Y * height;
+        plane[Matrix.MPERSP_2] = 1f;
+        projection.setValues(plane);
+        part.transform(projection, projected);
+    }
+
+    private void drawAmbient(Canvas cv, float progress) {
+        float fade = Math.min(1f, (1f - progress) * 3f);
+        if (action == 10) {
             for (int i = 0; i < 6; i++) {
-                float t = (phase + i * 0.17f) % 1f;
-                float x = 90 + i * 24 + (float) Math.sin((t + i) * Math.PI * 2) * 9f;
-                float y = 206 - t * 120f;
+                float t = (progress * 1.4f + i * 0.17f) % 1f;
+                float x = 37 + i * 30 + (float) Math.sin(t * Math.PI * 2) * 9f;
+                float y = 175 - t * 134f;
                 cv.save();
                 cv.translate(x, y);
-                cv.rotate(30 + i * 40);
-                fill.setColor((int) (180 * (1 - t * 0.6f)) << 24 | 0x3FA97B);
-                oval.set(-6, -3.2f, 6, 3.2f);
+                cv.rotate(35 + i * 20);
+                fill.setColor((int) (255 * fade * (1 - t * 0.5f)) << 24 | 0xD9F492);
+                oval.set(-11, -5, 11, 5);
                 cv.drawOval(oval, fill);
                 cv.restore();
             }
-        }
-
-        if (nightOn) {
-            fill.setShader(new RadialGradient(166, 146, 104,
-                    new int[]{0x332F5F9E, 0x002F5F9E}, null, Shader.TileMode.CLAMP));
-            cv.drawCircle(166, 146, 104, fill);
-            fill.setShader(null);
-            for (int i = 0; i < 5; i++) {
-                float tw = 0.45f + 0.55f * (float) Math.sin(phase * Math.PI * 2 + i * 1.7f);
-                fill.setColor(((int) (200 * tw)) << 24 | 0x9FC4F2);
-                cv.drawCircle(94 + i * 34, 76 + (i % 2) * 20, 2.2f, fill);
+        } else if (action == 11 || action == 12) {
+            int color = action == 11 ? 0xA2B7FF : 0xFFDB7E;
+            boolean night = action == 11;
+            fill.setColor((int) (210 * fade) << 24 | color);
+            oval.set(31, 159, 187, 198);
+            if (night) {
+                cv.drawOval(oval, fill);
+                cv.drawCircle(187, 62, 14, fill);
+                fill.setColor((int) (255 * fade) << 24 | 0x325451);
+                cv.drawCircle(194, 56, 13, fill);
+                for (int i = 0; i < 5; i++) {
+                    float twinkle = 0.65f + 0.35f * (float) Math.sin(progress * 12f + i * 1.7f);
+                    fill.setColor((int) (255 * fade * twinkle) << 24 | color);
+                    cv.drawCircle(76 + i * 27, 38 + i % 2 * 41, 2.2f, fill);
+                }
+            } else {
+                cv.drawOval(oval, fill);
+                fx.setStyle(Paint.Style.STROKE);
+                fx.setStrokeWidth(3f);
+                fx.setColor((int) (240 * fade) << 24 | color);
+                cv.drawLine(98, 109, 89, 96, fx);
+                cv.drawLine(128, 105, 128, 88, fx);
+                cv.drawLine(156, 109, 165, 96, fx);
             }
-        }
-
-        if (lightOn) {
-            fill.setShader(new RadialGradient(166, 150, 102,
-                    new int[]{0x40E0A24A, 0x14E0A24A, 0x00E0A24A},
-                    new float[]{0f, 0.5f, 1f}, Shader.TileMode.CLAMP));
-            cv.drawCircle(166, 150, 102, fill);
-            fill.setShader(null);
-            fx.setStyle(Paint.Style.STROKE);
-            fx.setStrokeWidth(2.4f);
-            fx.setColor(0x88E0A24A);
-            cv.drawLine(138, 128, 126, 108, fx);
-            cv.drawLine(166, 122, 166, 98, fx);
-            cv.drawLine(194, 128, 206, 108, fx);
         }
     }
 
-    private void drawEffects(Canvas cv, boolean live, long now) {
-        if (!live) return;
-
-        // 冲水: swirl inside the bowl
-        float fp = (now - flushAt) / 2400f;
-        if (flushAt > 0 && fp >= 0 && fp < 1) {
+    private void drawEffects(Canvas cv, float progress) {
+        if (action == 0) {
+            // Stop clears the previous effect immediately and briefly marks the stage.
             fx.setStyle(Paint.Style.STROKE);
-            fx.setStrokeWidth(2.2f);
-            fx.setColor(0xCCFFFFFF);
-            float a = phase * 360f;
-            cv.drawArc(new RectF(136, 152, 212, 172), a, 80, false, fx);
-            cv.drawArc(new RectF(145, 158, 203, 170), a + 140, 70, false, fx);
-            fx.setColor(0xAA7FD3CB);
-            cv.drawArc(new RectF(132, 150, 216, 174), a + 260, 55, false, fx);
-            fx.setStrokeWidth(2f);
-            fx.setColor((int) (0x99 * (1 - fp)) << 24 | 0x0E8C8C);
-            cv.drawLine(158, 120, 164, 120, fx);
-            cv.drawLine(174, 112, 182, 112, fx);
-            cv.drawLine(192, 121, 198, 121, fx);
+            fx.setStrokeWidth(3f);
+            fx.setColor((int) (220 * (1f - progress)) << 24 | 0xFFB4AA);
+            oval.set(24 - 6 * progress, 161 - 3 * progress, 190 + 6 * progress, 200 + 3 * progress);
+            cv.drawOval(oval, fx);
+        }
+
+        if (action == 2) {
+            fx.setStyle(Paint.Style.STROKE);
+            fx.setStrokeWidth(3f);
+            fx.setColor(0xF4FFFFFF);
+            float angle = progress * 1080f;
+            cv.save();
+            cv.rotate(BOWL_TILT, BOWL_X, BOWL_Y);
+            oval.set(BOWL_X - 29, BOWL_Y - 5, BOWL_X + 29, BOWL_Y + 9);
+            cv.drawArc(oval, angle, 96, false, fx);
+            oval.set(BOWL_X - 22, BOWL_Y - 3, BOWL_X + 22, BOWL_Y + 7);
+            cv.drawArc(oval, angle + 160, 105, false, fx);
+            fx.setColor(WATER_HIGHLIGHT);
+            oval.set(BOWL_X - 34, BOWL_Y - 7, BOWL_X + 34, BOWL_Y + 11);
+            cv.drawArc(oval, angle + 250, 55, false, fx);
+            cv.restore();
+            for (int i = 0; i < 5; i++) {
+                float t = (progress * 5f + i * 0.14f) % 1f;
+                float x = BOWL_X + (i - 2) * 9 + (i - 2) * 5f * t;
+                float y = BOWL_Y - 38f * t * (1.5f - t);
+                cv.drawLine(x, y, x + (i - 2) * 2, y - 5f * (1f - t), fx);
+            }
         }
 
         // 泡泡卫: bubbles rising out of the bowl
-        float bp = (now - bubbleAt) / 3200f;
-        if (bubbleAt > 0 && bp >= 0 && bp < 1) {
+        if (action == 4 || action == 6) {
             fx.setStyle(Paint.Style.FILL);
             for (int i = 0; i < 8; i++) {
-                float t = (bp * 1.6f + i * 0.135f) % 1f;
-                float x = 158 + (i % 3) * 16 + (float) Math.sin((t + i) * Math.PI * 2) * 7f;
-                float y = 166 - t * 96f;
-                float r = 3f + (i % 3) * 1.6f;
-                int alpha = (int) (200 * (1 - t));
-                fx.setColor(alpha << 24 | 0x4FBDB5);
+                float t = (progress * 1.6f + i * 0.135f) % 1f;
+                float x = BOWL_X + (i % 3 - 1) * 17 + (float) Math.sin((t + i) * Math.PI * 2) * 7f;
+                float y = BOWL_Y + 5 - t * 83f;
+                float r = 4.5f + (i % 3) * 1.8f;
+                int alpha = (int) (255 * (1 - t * 0.7f));
+                fx.setColor(alpha << 24 | 0x91EFCA);
                 cv.drawCircle(x, y, r, fx);
                 fx.setColor(alpha / 2 << 24 | 0xFFFFFF);
                 cv.drawCircle(x - r * 0.3f, y - r * 0.35f, r * 0.35f, fx);
@@ -376,71 +448,54 @@ public class ToiletView extends View {
         }
 
         // 烘干: warm air drifting up off the seat
-        float dp = (now - dryAt) / 2800f;
-        if (dryAt > 0 && dp >= 0 && dp < 1) {
+        if (action == 5) {
             fx.setStyle(Paint.Style.STROKE);
-            fx.setStrokeWidth(2.6f);
+            fx.setStrokeWidth(3.6f);
             for (int k = 0; k < 3; k++) {
-                fx.setColor((int) (190 * (1 - dp)) << 24 | 0xE0A24A);
-                float baseX = 160 + k * 24;
+                fx.setColor((int) (255 * (1 - progress * 0.7f)) << 24 | 0xFFCA73);
+                float baseX = BOWL_X + (k - 1) * 21;
                 path.reset();
                 for (int i = 0; i <= 18; i++) {
                     float t = i / 18f;
-                    float y = 152 - t * 86f - dp * 20f;
-                    float x = baseX + (float) Math.sin(t * 5f + phase * Math.PI * 2 + k) * 7f;
+                    float y = BOWL_Y - t * 68f - progress * 15f;
+                    float x = baseX + (float) Math.sin(t * 5f + progress * Math.PI * 4 + k) * 7f;
                     if (i == 0) path.moveTo(x, y); else path.lineTo(x, y);
                 }
                 cv.drawPath(path, fx);
             }
         }
 
-        // 清洗: jets rising out of the water; 童洗 is shorter, 妇洗 is wider
-        float wp = (now - washAt) / 2200f;
-        if (washAt > 0 && wp >= 0 && wp < 1) {
-            fx.setStyle(Paint.Style.STROKE);
-            fx.setStrokeWidth(2.4f);
-            float lift = (float) Math.sin(wp * Math.PI);
-            fx.setColor(0xCC0E8C8C);
-            if (washKind == 1) {
-                float l = lift * 14f;
-                cv.drawLine(169, 168, 167, 168 - l, fx);
-                cv.drawLine(178, 168, 178, 168 - l, fx);
-                oval.set(162, 168 - l - 4, 184, 168 - l + 2);
-            } else if (washKind == 2) {
-                float l = lift * 24f;
-                cv.drawLine(160, 168, 152, 168 - l * 0.9f, fx);
-                cv.drawLine(167, 168, 163, 168 - l, fx);
-                cv.drawLine(175, 168, 175, 168 - l * 1.05f, fx);
-                cv.drawLine(183, 168, 187, 168 - l, fx);
-                cv.drawLine(190, 168, 198, 168 - l * 0.9f, fx);
-                oval.set(146, 168 - l - 5, 204, 168 - l + 2);
-            } else {
-                float l = lift * 26f;
-                cv.drawLine(164, 168, 160, 168 - l, fx);
-                cv.drawLine(173, 168, 173, 168 - l * 1.15f, fx);
-                cv.drawLine(182, 168, 186, 168 - l, fx);
-                oval.set(156, 168 - l - 5, 190, 168 - l + 2);
-            }
-            fx.setColor(0x889FE8DF);
-            cv.drawOval(oval, fx);
+        if (action >= 6 && action <= 9) {
+            drawSpray(cv, progress);
         }
     }
 
-    private boolean effectsRunning() {
-        long now = SystemClock.uptimeMillis();
-        return (flushAt > 0 && now - flushAt < 2400)
-                || (bubbleAt > 0 && now - bubbleAt < 3200)
-                || (dryAt > 0 && now - dryAt < 2800)
-                || (washAt > 0 && now - washAt < 2200);
+    private void drawSpray(Canvas cv, float progress) {
+        float envelope = Math.min(1f, Math.min(progress * 8f, (1f - progress) * 8f));
+        float wave = 0.80f + 0.20f * (float) Math.sin(progress * Math.PI * 10f);
+        int jets = action == 8 ? 2 : action == 9 ? 5 : 3;
+        float height = (action == 8 ? 31f : action == 9 ? 54f : 67f) * wave * envelope;
+        float source = BOWL_X + (action == 6 ? (float) Math.sin(progress * 14f) * 17f : 0f);
+
+        fx.setStyle(Paint.Style.STROKE);
+        fx.setStrokeWidth(action == 8 ? 3f : 3.5f);
+        fx.setColor(action == 9 ? 0xFFC2CBFF : 0xFF7DF6E5);
+        for (int jet = 0; jet < jets; jet++) {
+            float spread = jet - (jets - 1) / 2f;
+            float arc = height * (1f - 0.13f * Math.abs(spread));
+            path.reset();
+            path.moveTo(source + spread * 5, BOWL_Y + 4);
+            path.quadTo(source + spread * 11, BOWL_Y - 4 - arc * 0.4f,
+                    source + spread * 17, BOWL_Y + 4 - arc);
+            cv.drawPath(path, fx);
+        }
+
+        fill.setColor(0xE6FFFFFF);
+        for (int i = 0; i < 5; i++) {
+            float t = (progress * 6.5f + i / 5f) % 1f;
+            float x = source + (i - 2) * 10f * t;
+            cv.drawCircle(x, BOWL_Y + 2 - height * t, 1.6f + t, fill);
+        }
     }
 
-    private void drawScanRing(Canvas cv) {
-        fx.setStyle(Paint.Style.STROKE);
-        fx.setStrokeWidth(2.4f);
-        fx.setColor(0x990E8C8C);
-        fx.setPathEffect(new DashPathEffect(new float[]{9, 8}, -phase * 60));
-        oval.set(74, 88, 234, 216);
-        cv.drawArc(oval, 205, 130, false, fx);
-        fx.setPathEffect(null);
-    }
 }

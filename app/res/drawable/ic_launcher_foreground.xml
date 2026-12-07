@@ -1,46 +1,27 @@
 <?xml version="1.0" encoding="utf-8"?>
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
     android:width="108dp"
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
-
-    <group
-        android:pivotX="54"
-        android:pivotY="54"
-        android:scaleX="0.94"
-        android:scaleY="0.94">
-
-    <!-- tank -->
+    <path android:pathData="M27,44 C27,37 33,33 42,33 H65 C76,33 82,37 82,44 V49 C82,57 75,62 65,64 C58,65 55,69 55,74 C55,77 52,79 48,79 H38 C31,79 27,76 27,70 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient android:type="linear" android:startX="38" android:startY="32"
+                android:endX="62" android:endY="80">
+                <item android:offset="0" android:color="#FFF8FCFB" />
+                <item android:offset="0.53" android:color="#FFE8F4F2" />
+                <item android:offset="1" android:color="#FFB5D1D4" />
+            </gradient>
+        </aapt:attr>
+    </path>
     <path
-        android:fillColor="#00000000"
-        android:strokeColor="#FFFFFFFF"
-        android:strokeWidth="5.2"
-        android:strokeLineCap="round"
-        android:strokeLineJoin="round"
-        android:pathData="M44.36,22.68 H64.84 A5.12,5.12 0 0 1 69.96,27.8 V37.4 A5.12,5.12 0 0 1 64.84,42.52 H44.36 A5.12,5.12 0 0 1 39.24,37.4 V27.8 A5.12,5.12 0 0 1 44.36,22.68 Z" />
-
-    <!-- bowl -->
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M27,44 C27,37 33,33 42,33 H65 C76,33 82,37 82,44 C82,46 78,48 69,49 H38 C31,49 27,47 27,44 Z" />
     <path
-        android:fillColor="#00000000"
-        android:strokeColor="#FFFFFFFF"
-        android:strokeWidth="5.2"
-        android:strokeLineCap="round"
-        android:strokeLineJoin="round"
-        android:pathData="M29.64,49.56 C29.64,44.44 34.12,41.88 40.52,41.88 L75.08,41.88 C80.52,41.88 83.4,44.76 83.4,49.56 L83.4,54.04 C83.4,69.08 71.56,79.32 56.52,79.32 C41.48,79.32 29.64,69.08 29.64,54.04 Z" />
-
-    <!-- seat opening -->
+        android:fillColor="#FF326569"
+        android:pathData="M32,47 C36,48 40,48 45,48 H67 C72,48 76,47 80,46 C77,50 72,51 67,51 H43 C38,51 34,50 32,47 Z" />
     <path
-        android:fillColor="#00000000"
-        android:strokeColor="#FFFFFFFF"
-        android:strokeWidth="4.6"
-        android:strokeLineCap="round"
-        android:strokeLineJoin="round"
-        android:pathData="M39.24,61.08 a17.28,10.24 0 1,0 34.56,0 a17.28,10.24 0 1,0 -34.56,0" />
-
-    <!-- smart water droplet -->
-    <path
-        android:fillColor="#FF9FE8DF"
-        android:pathData="M78,21 C75.8,25 73.6,28 73.6,31 a4.8,4.8 0 0 0 9.6,0 C83.2,28 81,25 78,21 Z" />
-    </group>
+        android:fillColor="#FF429D92"
+        android:pathData="M37,40 H46 C47,40 48,41 48,42 C48,43 47,44 46,44 H37 C36,44 35,43 35,42 C35,41 36,40 37,40 Z" />
 </vector>
