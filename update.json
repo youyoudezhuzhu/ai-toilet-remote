@@ -1,7 +1,7 @@
 {
-  "versionCode": 6,
-  "versionName": "1.5",
-  "apkUrl": "https://github.com/youyoudezhuzhu/ai-toilet-remote/releases/download/v1.5/AI-Toilet-1.5.apk",
-  "sha256": "251fa104b82e80f8712f3cd4dbf6a6c03c0fd155163062e8e9d0455b340e8bce",
-  "notes": "校正马桶状态图的透视比例与盖圈铰链位置，状态图更贴近真实马桶。"
+  "versionCode": 7,
+  "versionName": "1.6",
+  "apkUrl": "https://github.com/youyoudezhuzhu/ai-toilet-remote/releases/download/v1.6/AI-Toilet-1.6.apk",
+  "sha256": "72bc3e5d1d31f18403837fee6e52915de26e507578f55031494b5aa4c1afe811",
+  "notes": "压缩设备卡高度，马桶状态图居中于光晕并上移；扫描圈对齐底座视觉中心。"
 }

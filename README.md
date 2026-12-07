@@ -6,9 +6,10 @@
 不依赖微信，打开即用。v1.2 起改为「控制 / 设置 / 日志」三页布局并支持应用内更新；v1.3 加入应用图标，12 项功能改为点按即执行。
 v1.4 重做了遥控页和应用图标。马桶状态卡始终可见，点击 12 项功能会立即播放对应动画。
 v1.5 校正了马桶状态图的透视比例与盖圈铰链位置。
+v1.6 压缩设备卡高度，马桶状态图居中于光晕并上移，扫描圈对齐底座。
 
-- **APK** [下载 v1.5 安装包](https://github.com/youyoudezhuzhu/ai-toilet-remote/releases/download/v1.5/AI-Toilet-1.5.apk)
-- **最新发布版本**：v1.5（versionCode 6）
+- **APK** [下载 v1.6 安装包](https://github.com/youyoudezhuzhu/ai-toilet-remote/releases/download/v1.6/AI-Toilet-1.6.apk)
+- **最新发布版本**：v1.6（versionCode 7）
 - **Releases**：https://github.com/youyoudezhuzhu/ai-toilet-remote/releases
 - **协议文档**：[PROTOCOL.md](PROTOCOL.md)
 - **实测设备**：一加 7 Pro（GM1911，Android 17 / crDroid，KernelSU root）+ TT 智能马桶
@@ -133,7 +134,8 @@ toilet/
 │     └─ UpdateProvider.java       # 把 APK 交给系统安装器
 ├─ PROTOCOL.md                     # 协议与 DP 表
 ├─ update.json                     # 在线更新清单
-├─ AI马桶智联-v1.5.apk              # v1.5 安装包
+├─ AI马桶智联-v1.6.apk              # v1.6 安装包
+├─ AI马桶智联-v1.5.apk              # v1.5 历史安装包
 ├─ AI马桶智联-v1.3.apk              # v1.3 历史安装包
 ├─ icon-512.png                    # 应用图标预览
 ├─ tools/
