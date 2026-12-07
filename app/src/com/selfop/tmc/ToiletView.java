@@ -7,6 +7,7 @@ import android.graphics.LinearGradient;
 import android.graphics.Matrix;
 import android.graphics.Paint;
 import android.graphics.Path;
+import android.graphics.PathMeasure;
 import android.graphics.RadialGradient;
 import android.graphics.RectF;
 import android.graphics.Shader;
@@ -21,18 +22,19 @@ public class ToiletView extends View {
     public static final int SCAN = 1;
     public static final int CONNECTED = 2;
 
-    private static final double CAMERA_YAW = Math.toRadians(18);
+    private static final double CAMERA_YAW = Math.toRadians(31);
     private static final double CAMERA_ELEVATION = Math.toRadians(19);
     private static final float DEPTH_X = (float) Math.cos(CAMERA_YAW);
     private static final float WIDTH_X = (float) Math.sin(CAMERA_YAW);
     private static final float DEPTH_Y = WIDTH_X * (float) Math.sin(CAMERA_ELEVATION);
     private static final float WIDTH_Y = -DEPTH_X * (float) Math.sin(CAMERA_ELEVATION);
     private static final float HEIGHT_Y = -(float) Math.cos(CAMERA_ELEVATION);
-    private static final float HINGE_X = 64f;
-    private static final float HINGE_Y = 128f;
-    private static final float BOWL_X = 124f;
-    private static final float BOWL_Y = 140f;
-    private static final float BOWL_TILT = 6f;
+    private static final float HINGE_X = 72f;
+    private static final float HINGE_Y = 126f;
+    private static final float AXLE_HEIGHT = 3f;
+    private static final float BOWL_X = HINGE_X + DEPTH_X * 61f;
+    private static final float BOWL_Y = HINGE_Y + DEPTH_Y * 61f + 2f;
+    private static final float BOWL_TILT = (float) Math.toDegrees(Math.atan2(DEPTH_Y, DEPTH_X));
     private static final int WATER_HIGHLIGHT = 0xFF92EBD8;
     private static final int ACCENT = 0xFFB6E479;
     private static final long HINGE_MS = 480;
@@ -47,11 +49,12 @@ public class ToiletView extends View {
     private final Matrix projection = new Matrix();
     private final float[] plane = new float[9];
     private final Path body = new Path();
-    private final Path bodySeam = new Path();
+    private final Path foot = new Path();
     private final Path deck = new Path();
     private final Path basin = new Path();
     private final Path seat = new Path();
     private final Path lid = new Path();
+    private final Path lidInset = new Path();
     private final Path projected = new Path();
 
     private final Shader backdrop = new RadialGradient(110, 116, 108,
@@ -59,9 +62,11 @@ public class ToiletView extends View {
     private final Shader shadow = new RadialGradient(0, 0, 1f,
             new int[]{0xB108181A, 0x73102022, 0x00102022},
             new float[]{0f, 0.55f, 1f}, Shader.TileMode.CLAMP);
-    private final Shader porcelain = new LinearGradient(49, 143, 139, 192,
-            new int[]{0xFFF9FFFF, 0xFFD9E8EA, 0xFF9BB6BE, 0xFF7896A1},
+    private final Shader porcelain = new LinearGradient(53, 153, 173, 173,
+            new int[]{0xFFB7CFD2, 0xFFE8F2F1, 0xFFDCEAE9, 0xFF9EB9BF},
             new float[]{0f, 0.52f, 0.84f, 1f}, Shader.TileMode.CLAMP);
+    private final Shader underglaze = new LinearGradient(0, 153, -8, 195,
+            0x00AEC3BF, 0x61648189, Shader.TileMode.CLAMP);
     private final Shader enamel = new LinearGradient(66, 117, 165, 151,
             new int[]{0xFFF6FAF8, 0xFFFFFFFF, 0xFFD4E4E7},
             new float[]{0f, 0.61f, 1f}, Shader.TileMode.CLAMP);
@@ -95,22 +100,6 @@ public class ToiletView extends View {
     }
 
     private void buildModelPaths() {
-        body.moveTo(47, 125);
-        body.cubicTo(58, 116, 91, 115, 116, 119);
-        body.cubicTo(142, 120, 168, 124, 176, 134);
-        body.cubicTo(187, 145, 176, 155, 155, 160);
-        body.cubicTo(139, 164, 128, 167, 122, 178);
-        body.cubicTo(120, 184, 120, 191, 111, 193);
-        body.cubicTo(95, 196, 66, 196, 53, 191);
-        body.cubicTo(45, 188, 41, 183, 42, 173);
-        body.lineTo(42, 146);
-        body.cubicTo(42, 136, 43, 130, 47, 125);
-        body.close();
-
-        bodySeam.moveTo(43, 174);
-        bodySeam.cubicTo(54, 183, 85, 187, 107, 184);
-        bodySeam.cubicTo(113, 183, 118, 181, 122, 178);
-
         // The deck and the two hinged pieces share a plan view in depth and width.
         deck.moveTo(-18, 0);
         deck.cubicTo(-18, -31, -8, -43, 14, -44);
@@ -120,6 +109,16 @@ public class ToiletView extends View {
         deck.cubicTo(-8, 43, -18, 31, -18, 0);
         deck.close();
 
+        // Cross sections follow the rim down through the apron to a recessed plinth.
+        PathMeasure rim = new PathMeasure(deck, true);
+        buildShellBand(body, rim, -18, 120, 1.00f, 0, -18, 119, 0.99f, -11);
+        buildShellBand(body, rim, -18, 119, 0.99f, -11, -17, 114, 0.95f, -23);
+        buildShellBand(body, rim, -17, 114, 0.95f, -23, -16, 103, 0.90f, -36);
+        buildShellBand(body, rim, -16, 103, 0.90f, -36, -15, 86, 0.84f, -49);
+        buildShellBand(body, rim, -15, 86, 0.84f, -49, -14, 78, 0.80f, -59);
+        buildShellBand(body, rim, -14, 78, 0.80f, -59, -13, 76, 0.78f, -62);
+        buildShellBand(foot, rim, -11, 74, 0.74f, -62, -11, 73, 0.73f, -65);
+
         basin.moveTo(14, 0);
         basin.cubicTo(14, -21, 24, -34, 47, -35);
         basin.cubicTo(74, -37, 100, -23, 102, -4);
@@ -127,17 +126,54 @@ public class ToiletView extends View {
         basin.cubicTo(32, 38, 14, 25, 14, 0);
         basin.close();
 
-        lid.moveTo(0, 0);
-        lid.cubicTo(0, -26, 10, -36, 30, -38);
-        lid.cubicTo(63, -42, 96, -38, 109, -21);
-        lid.cubicTo(119, -9, 119, 9, 109, 21);
-        lid.cubicTo(96, 38, 63, 42, 30, 38);
-        lid.cubicTo(10, 36, 0, 26, 0, 0);
-        lid.close();
+        // Trim the rear of the common rim outline to make a straight mounting edge.
+        Matrix inset = new Matrix();
+        inset.setScale(0.985f, 0.965f, 58f, 0f);
+        deck.transform(inset, lid);
+        Path rearCut = new Path();
+        rearCut.addRoundRect(0, -48, 126, 48, 5f, 5f, Path.Direction.CW);
+        lid.op(rearCut, Path.Op.INTERSECT);
 
-        seat.addPath(lid);
-        seat.addPath(basin);
+        inset.setScale(0.965f, 0.92f, 0f, 0f);
+        lid.transform(inset, seat);
+        Path opening = new Path();
+        inset.setScale(0.89f, 0.82f, 58f, 0f);
+        basin.transform(inset, opening);
+        inset.setScale(0.86f, 0.83f, 58f, 0f);
+        lid.transform(inset, lidInset);
+        seat.addPath(opening);
         seat.setFillType(Path.FillType.EVEN_ODD);
+    }
+
+    // Use the same camera and plan outline as the lid. Only outward-facing
+    // strips contribute to the silhouette, even where the front curves inward.
+    private static void buildShellBand(Path shell, PathMeasure rim,
+            float back, float front, float width, float height,
+            float lowerBack, float lowerFront, float lowerWidth, float lowerHeight) {
+        final int segments = 96;
+        float[] point = new float[2];
+        float previousX = 0, previousY = 0, previousLowerX = 0, previousLowerY = 0;
+        for (int i = 0; i <= segments; i++) {
+            rim.getPosTan(rim.getLength() * (i % segments) / segments, point, null);
+            float t = (point[0] + 18f) / 138f;
+            float d = back + (front - back) * t;
+            float ld = lowerBack + (lowerFront - lowerBack) * t;
+            float x = HINGE_X + DEPTH_X * d + WIDTH_X * point[1] * width;
+            float y = HINGE_Y + DEPTH_Y * d + WIDTH_Y * point[1] * width + HEIGHT_Y * height;
+            float lx = HINGE_X + DEPTH_X * ld + WIDTH_X * point[1] * lowerWidth;
+            float ly = HINGE_Y + DEPTH_Y * ld + WIDTH_Y * point[1] * lowerWidth + HEIGHT_Y * lowerHeight;
+            if (i > 0 && (x - previousX) * (ly - previousY) > (y - previousY) * (lx - previousX)) {
+                shell.moveTo(previousX, previousY);
+                shell.lineTo(x, y);
+                shell.lineTo(lx, ly);
+                shell.lineTo(previousLowerX, previousLowerY);
+                shell.close();
+            }
+            previousX = x;
+            previousY = y;
+            previousLowerX = lx;
+            previousLowerY = ly;
+        }
     }
 
     public void setConnectionState(int state) {
@@ -174,11 +210,11 @@ public class ToiletView extends View {
     }
 
     private float targetLidAngle() {
-        return lidOpen || showsBowl() ? -105f : 0f;
+        return lidOpen || showsBowl() ? -101f : 0f;
     }
 
     private float targetSeatAngle() {
-        return seatUp && !showsBowl() ? -78f : 0f;
+        return seatUp && !showsBowl() ? -96f : 0f;
     }
 
     private void updateHinges() {
@@ -221,9 +257,9 @@ public class ToiletView extends View {
             updateHinges();
         }
         float progress = action < 0 ? 0f : (float) (now - actionStart) / ACTION_DURATION_MS[action];
-        float scale = Math.min(w / 212f, h / 211f);
+        float scale = Math.min(w / 212f, h / 221f);
         cv.save();
-        cv.translate(w / 2f - 108f * scale, h / 2f - 102f * scale);
+        cv.translate(w / 2f - 108f * scale, h / 2f - 104f * scale);
         cv.scale(scale, scale);
 
         boolean live = connectionState == CONNECTED;
@@ -233,7 +269,7 @@ public class ToiletView extends View {
         drawStage(cv, scan, phase);
         if (live) drawAmbient(cv, progress);
         drawCeramic(cv, live);
-        if (lidAngle < -88f) {
+        if (showsUnderside(lidAngle)) {
             drawLid(cv);
             drawSeat(cv);
         } else {
@@ -254,8 +290,8 @@ public class ToiletView extends View {
 
         fill.setShader(shadow);
         cv.save();
-        cv.translate(107, 187);
-        cv.scale(88, 16);
+        cv.translate(108, 193);
+        cv.scale(78, 13);
         cv.drawCircle(0, 0, 1f, fill);
         cv.restore();
         fill.setShader(null);
@@ -270,15 +306,15 @@ public class ToiletView extends View {
 
     private void drawCeramic(Canvas cv, boolean live) {
         fill.setAlpha(255);
+        fill.setColor(0xFF759198);
+        cv.drawPath(foot, fill);
         fill.setShader(porcelain);
+        cv.drawPath(body, fill);
+        fill.setShader(underglaze);
         cv.drawPath(body, fill);
         fill.setShader(null);
 
-        line.setColor(0x6EF2FFFF);
-        line.setStrokeWidth(1.3f);
-        cv.drawPath(bodySeam, line);
-
-        project(deck, 0f, 0f, -4f, 0f);
+        project(deck, 0f, 0f, -1.3f, 0f);
         fill.setColor(0xFF7C9FA6);
         cv.drawPath(projected, fill);
         project(deck, 0f, 0f, 0f, 0f);
@@ -286,7 +322,7 @@ public class ToiletView extends View {
         cv.drawPath(projected, fill);
         fill.setShader(null);
         line.setColor(0xC4FFFFFF);
-        line.setStrokeWidth(1.4f);
+        line.setStrokeWidth(0.6f);
         cv.drawPath(projected, line);
 
         project(basin, 0f, 0f, 0f, 0f);
@@ -307,34 +343,54 @@ public class ToiletView extends View {
         cv.drawArc(oval, 182, 103, false, line);
         cv.restore();
 
+        // The fixed hinge barrel runs across the deck on the rotation axis.
+        float halfWidth = 29f;
+        float axleY = HINGE_Y + HEIGHT_Y * AXLE_HEIGHT;
+        line.setColor(0xFF95AEB3);
+        line.setStrokeWidth(5f);
+        cv.drawLine(HINGE_X - WIDTH_X * halfWidth, axleY - WIDTH_Y * halfWidth,
+                HINGE_X + WIDTH_X * halfWidth, axleY + WIDTH_Y * halfWidth, line);
         line.setColor(live ? 0xFF85D9B6 : 0xFF799A9B);
-        line.setStrokeWidth(2.8f);
-        cv.drawLine(55, 129, 63, 127, line);
+        line.setStrokeWidth(2.2f);
+        cv.drawLine(66, 149, 73, 150.6f, line);
     }
 
     private void drawLid(Canvas cv) {
-        drawHingedPart(cv, lid, lidAngle, -1.5f, 5f, 3f, cover, 0xFFA3BEC7);
+        drawHingedPart(cv, lid, lidAngle, 1.5f, 2f, cover, 0xFFA3BEC7);
     }
 
     private void drawSeat(Canvas cv) {
-        drawHingedPart(cv, seat, seatAngle, 1f, 1.5f, 3f, enamel, 0xFFA2BCC6);
+        drawHingedPart(cv, seat, seatAngle, -2.5f, 3f, enamel, 0xFFA2BCC6);
     }
 
-    private void drawHingedPart(Canvas cv, Path part, float angle, float hingeDepth,
-                                float hingeHeight, float thickness, Shader glaze, int edgeColor) {
+    private void drawHingedPart(Canvas cv, Path part, float angle, float baseOffset,
+                                float thickness, Shader glaze, int edgeColor) {
         // Sample the edge between faces in the rotating part's own coordinates.
         fill.setColor(edgeColor);
-        for (float offset = 0; offset < thickness; offset += 1f) {
-            project(part, angle, hingeDepth, hingeHeight, offset);
+        boolean underside = showsUnderside(angle);
+        for (int layer = 0; layer < thickness; layer++) {
+            float offset = underside ? thickness - layer : layer;
+            project(part, angle, 0f, AXLE_HEIGHT, baseOffset + offset);
             cv.drawPath(projected, fill);
         }
-        project(part, angle, hingeDepth, hingeHeight, thickness);
+        project(part, angle, 0f, AXLE_HEIGHT, baseOffset + (underside ? 0f : thickness));
         fill.setShader(glaze);
         cv.drawPath(projected, fill);
         fill.setShader(null);
         line.setColor(0xC2FFFFFF);
         line.setStrokeWidth(1.1f);
         cv.drawPath(projected, line);
+        if (underside && part == lid) {
+            project(lidInset, angle, 0f, AXLE_HEIGHT, baseOffset);
+            line.setColor(0x8495B2B8);
+            cv.drawPath(projected, line);
+        }
+    }
+
+    private static boolean showsUnderside(float angle) {
+        double radians = Math.toRadians(angle);
+        return Math.sin(radians) * WIDTH_X * Math.cos(CAMERA_ELEVATION)
+                + Math.cos(radians) * Math.sin(CAMERA_ELEVATION) < 0;
     }
 
     private void project(Path part, float angle, float hingeDepth, float hingeHeight, float offset) {
