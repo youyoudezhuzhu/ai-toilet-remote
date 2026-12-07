@@ -79,12 +79,13 @@
 3. 用生成的 APK 创建 GitHub Release（资产名建议 `AI-Toilet-<版本>.apk`）；
 4. 更新 `update.json` 的 `versionCode`、`versionName`、`apkUrl`、`sha256`、`notes` 并推送到 `main`。
 
-## 签名（重要）
+## 签名
 
-- 所有版本固定使用 `app/ai-toilet.keystore`（不是每次构建新生成）。
-- 该 keystore **不进入公开仓库**，请自行备份；丢失后新版本将无法覆盖安装，只能卸载重装。
+- 所有版本固定使用 `app/ai-toilet.keystore`（不是每次构建新生成），该文件**已纳入本仓库**，克隆后即可直接构建同样的签名。
+- 别名 `androiddebugkey`，keystore/密钥口令均为 `android`（个人自用项目，未做保护）。
 - 证书 SHA-256：`02:1B:D9:F7:84:8C:49:61:F2:A8:BA:80:AC:D3:7F:AF:6B:47:81:06:53:73:01:10:58:F3:9A:09:72:2C:3E:E7`
 - `app/build.sh` 在缺少 keystore 时会直接报错，不会自动生成新密钥。
+- 注意：密钥公开意味着任何人都能签出同样签名的包；个人自用无妨，若在意可在发版前换新签名（需卸载重装）。
 
 ## 构建
 

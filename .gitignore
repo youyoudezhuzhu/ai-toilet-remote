@@ -1,9 +1,8 @@
 # Build output
 /app/build/
 
-# Local signing material
+# Local signing material (ai-toilet.keystore is committed on purpose: personal app)
 /app/debug.keystore
-/app/ai-toilet.keystore
 
 # Reverse-engineering artifacts (third-party code / device-specific captures)
 /unpacked/
