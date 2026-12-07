@@ -1,7 +1,7 @@
 {
-  "versionCode": 5,
-  "versionName": "1.4",
-  "apkUrl": "https://github.com/youyoudezhuzhu/ai-toilet-remote/releases/download/v1.4/AI-Toilet-1.4.apk",
-  "sha256": "8553cfd4743db551b2855c52fd58722f782d0629af038c6e7a53bad7e61de632",
-  "notes": "重做遥控界面和应用图标。状态卡固定显示马桶全貌，点击 12 项功能会立即播放对应动画。"
+  "versionCode": 6,
+  "versionName": "1.5",
+  "apkUrl": "https://github.com/youyoudezhuzhu/ai-toilet-remote/releases/download/v1.5/AI-Toilet-1.5.apk",
+  "sha256": "251fa104b82e80f8712f3cd4dbf6a6c03c0fd155163062e8e9d0455b340e8bce",
+  "notes": "校正马桶状态图的透视比例与盖圈铰链位置，状态图更贴近真实马桶。"
 }
